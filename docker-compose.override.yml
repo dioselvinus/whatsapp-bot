@@ -1,0 +1,44 @@
+# WhatsApp Private Messaging Service - Development Override
+# Automatically loaded by Docker Compose for development environment
+# Provides hot-reloading, debugging, and development-friendly settings
+
+services:
+  # MongoDB Development Configuration
+  mongodb:
+    restart: unless-stopped
+    ports:
+      - "27017:27017"  # Expose for development tools
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: dev_password
+      MONGO_INITDB_DATABASE: whatsapp_dev
+
+  # WhatsApp Service Development Configuration
+  whatsapp-service:
+    build:
+      target: development  # Use development stage
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - MONGODB_URI=mongodb://admin:dev_password@mongodb:27017/whatsapp_dev?authSource=admin
+      - LOG_LEVEL=debug
+      - DEBUG=whatsapp:*,app:*
+      - SESSION_TIMEOUT=600000
+      - MAX_SESSIONS=5
+      - WEBHOOK_SECRET=dev_webhook_secret
+      - JWT_SECRET=dev-jwt-secret-key-for-development-only
+      - API_KEY=dev-api-key
+      - ENCRYPTION_KEY=dev-32-char-encryption-key-safe!!
+    ports:
+      - "3000:3000"  # Application port
+      - "9229:9229"   # Debug port for Node.js inspection
+    volumes:
+      # Enable hot reloading
+      - .:/app
+      - /app/node_modules  # Anonymous volume to prevent overwrite
+      - ./logs:/app/logs
+      - ./.wwebjs_auth:/app/.wwebjs_auth
+      - ./.wwebjs_cache:/app/.wwebjs_cache
+    # Override command for development with hot reloading
+    command: ["npm", "run", "dev"]

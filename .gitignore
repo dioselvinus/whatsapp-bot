@@ -1,7 +1,86 @@
-node_modules
-/wa-session/*
-!/wa-session/
-/uploads/*
-!/uploads/
-.wwebjs_cache
-package-lock.json
+# Dependencies
+node_modules/
+
+# Environment Variables
+.env
+.env*.local
+.env.production
+.env.development
+
+# Logs and Reports
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+coverage/
+audit-reports/
+depcheck-results.json
+*-results.json
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+
+# WhatsApp Web.js cache
+.wwebjs_cache/
+.wwebjs_auth/
+wa-session/*
+!wa-session/.gitkeep
+
+# File uploads
+uploads/*
+!uploads/.gitkeep
+
+# IDE and Editor files
+.vscode/settings.json
+.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+*.backup
+*-backup-*
+
+# Documentation builds
+docs/build/
+typedoc-out/
+
+# Docker
+.dockerignore.enhanced
+
+# Monitoring and metrics
+prometheus_data/
+grafana_data/
+
+# Testing
+.nyc_output
+coverage
+.coverage
+
+# Misc
+.cache/
+.parcel-cache/
