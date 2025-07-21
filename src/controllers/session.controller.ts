@@ -1,6 +1,6 @@
 /**
  * Session Controller
- * 
+ *
  * @fileoverview Express controllers for session-related API endpoints.
  * Handles session creation, management, and status monitoring.
  */
@@ -9,7 +9,7 @@ import { Response } from 'express';
 import { WhatsAppService, CreateSessionOptions } from '../services/whatsapp.service';
 import { Session } from '../models/index';
 import { Logger } from '../utils/logger';
-import { 
+import {
   CreateSessionRequestDto,
   CreateSessionResponseDto,
   SessionInfoResponseDto
@@ -44,7 +44,7 @@ export class SessionController {
       // Create the session
       const options: CreateSessionOptions = {};
       if (sessionData.sessionId) options.sessionId = sessionData.sessionId;
-      if (sessionData.webhookUrl) options.webhookUrl = sessionData.webhookUrl;  
+      if (sessionData.webhookUrl) options.webhookUrl = sessionData.webhookUrl;
       if (sessionData.metadata) options.metadata = sessionData.metadata;
 
       const result = await this.whatsappService.createSession(options);
@@ -420,10 +420,10 @@ export class SessionController {
         sessionId: id
       });
 
-      // Check if session exists
-      const session = await Session.findOne({ sessionId: id });
+      // Check if session exists using WhatsApp service
+      const sessionInfo = await this.whatsappService.getSessionInfo(id);
 
-      if (!session) {
+      if (!sessionInfo) {
         const response: ApiResponse<null> = {
           success: false,
           error: 'Session not found',
@@ -452,7 +452,7 @@ export class SessionController {
           sessionId: result.sessionId,
           status: result.status,
           createdAt: result.createdAt.toISOString(),
-          ...(result.qrCode && { qrCode: result.qrCode })
+          ...(result.qrCode && {qrCode: result.qrCode})
         },
         correlationId,
         timestamp: new Date()
@@ -460,20 +460,7 @@ export class SessionController {
 
       res.status(200).json(response);
     } catch (error) {
-      this.logger.error('Failed to restart session:', error, {
-        correlationId,
-        sessionId: req.params.id,
-        duration: Date.now() - startTime
-      });
-
-      const response: ApiResponse<null> = {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to restart session',
-        correlationId,
-        timestamp: new Date()
-      };
-
-      res.status(500).json(response);
+      this.handleControllerError(error, correlationId, startTime, res, 'Failed to restart session');
     }
   };
 

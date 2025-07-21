@@ -13,7 +13,7 @@
     "validate": "npm run lint && npm run test:full && npm run security:full",
     "ci": "npm run validate && npm run test:coverage",
     "prepare:prod": "npm run validate && npm run docker:build:prod",
-    "dev": "nodemon --watch src --ext js src/app.js",
+    "dev": "nodemon --watch src --ext js src/index.ts",
     "dev:debug": "ts-node-dev --inspect --respawn --transpile-only src/index.ts",
     "start": "node dist/index.js",
     "test": "npm run test:full",

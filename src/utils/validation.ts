@@ -1,6 +1,6 @@
 /**
  * Validation utilities using Joi
- * 
+ *
  * @fileoverview Validation schemas and middleware for API requests.
  * Provides comprehensive validation for all DTOs and request parameters.
  */
@@ -19,10 +19,13 @@ export const validationSchemas = {
    */
   sendMessage: Joi.object({
     to: Joi.string()
-      .pattern(/^\d{10,15}@c\.us$/)
+      .pattern(/^(62)\d{8,13}$/)
       .required()
+      .custom((value, _helpers) => {
+        return value.endsWith('@c.us') ? value : `${value}@c.us`;
+      })
       .messages({
-        'string.pattern.base': 'Recipient must be in format: phoneNumber@c.us (e.g., 62812xxxx@c.us)'
+        'string.pattern.base': 'Recipient must be a valid Indonesian phone number starting with 62 (e.g., 6281234567890)'
       }),
     text: Joi.string()
       .min(1)
@@ -217,7 +220,7 @@ export const validate = (schema: Joi.ObjectSchema, source: 'body' | 'query' | 'p
     const correlationId = (req as RequestWithCorrelation).correlationId;
 
     try {
-      const dataToValidate = source === 'body' ? req.body : 
+      const dataToValidate = source === 'body' ? req.body :
                            source === 'query' ? req.query : req.params;
 
       const { error, value } = schema.validate(dataToValidate, {
@@ -285,7 +288,7 @@ export const validatePagination = validate(validationSchemas.pagination, 'query'
 // UUID parameter validation - simplified for path parameters
 export const validateUuidParam = (req: Request, res: Response, next: NextFunction): void => {
   const { id } = req.params;
-  
+
   if (!ValidationUtils.isValidUuid(id)) {
     res.status(400).json({
       success: false,
@@ -295,7 +298,7 @@ export const validateUuidParam = (req: Request, res: Response, next: NextFunctio
     });
     return;
   }
-  
+
   next();
 };
 
@@ -352,22 +355,22 @@ export class ValidationUtils {
   ): { isValid: boolean; errors: string[] } {
     const errors: string[] = [];
     const definitionMap = new Map(templateDefinition.map(def => [def.name, def]));
-    
+
     // Validate required variables and existing values
     for (const varDef of templateDefinition) {
       const value = variables[varDef.name];
-      
+
       if (varDef.required && !value) {
         errors.push(`Required variable '${varDef.name}' is missing`);
         continue;
       }
-      
+
       if (!value) continue;
-      
+
       // Optimized type validation using validator map
       const typeError = this.validateVariableType(value, varDef.type, varDef.name);
       if (typeError) errors.push(typeError);
-      
+
       // Pattern validation
       if (varDef.pattern && !new RegExp(varDef.pattern).test(value)) {
         errors.push(`Variable '${varDef.name}' does not match required pattern`);
@@ -395,7 +398,7 @@ export class ValidationUtils {
       date: (): string | null => !this.isValidIsoDate(value) ? `Variable '${varName}' must be a valid ISO date` : null,
       string: (): string | null => null // strings are always valid
     };
-    
+
     return validators[type]?.() || null;
   }
 }
