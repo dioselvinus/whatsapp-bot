@@ -1,0 +1,61 @@
+{
+  "ignoreBinPackage": false,
+  "skipMissing": false,
+  "ignoreDirs": [
+    "dist",
+    "coverage",
+    ".nyc_output",
+    "node_modules"
+  ],
+  "ignoreMatches": [
+    "@types/*",
+    "eslint-*",
+    "jest",
+    "ts-node",
+    "nodemon",
+    "rimraf"
+  ],
+  "ignorePatterns": [
+    "*.test.js",
+    "*.spec.js",
+    "*.test.ts",
+    "*.spec.ts"
+  ],
+  "parsers": {
+    "*.ts": "typescript",
+    "*.js": "es6"
+  },
+  "detectors": [
+    "requireCallExpression",
+    "importDeclaration",
+    "importCallExpression",
+    "exportDeclaration"
+  ],
+  "specials": [
+    "express-session",
+    "connect-redis",
+    "connect-mongo",
+    "session-file-store",
+    "memorystore"
+  ],
+  "package": {
+    "dependencies": {
+      "express-session": ["session"],
+      "connect-redis": ["RedisStore"],
+      "connect-mongo": ["MongoStore"],
+      "session-file-store": ["FileStore"],
+      "memorystore": ["MemoryStore"]
+    }
+  },
+  "ignoreFilePatterns": [
+    "session\\.save",
+    "session\\.destroy",
+    "session\\.reload",
+    "session\\.regenerate"
+  ],
+  "webpackConfig": {
+    "externals": {
+      "express-session": "commonjs express-session"
+    }
+  }
+}
