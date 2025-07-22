@@ -12,18 +12,15 @@ module.exports = {
         '<rootDir>/src/tests/integration/**/*.test.ts'
       ],
       transform: {
-        '^.+\\.(ts|tsx)$': 'ts-jest'
+        '^.+\\.(ts|tsx)$': ['ts-jest', {
+          tsconfig: 'tsconfig.json'
+        }]
       },
       collectCoverageFrom: [
         'src/**/*.ts',
         '!src/tests/**',
         '!src/**/*.d.ts'
       ],
-      globals: {
-        'ts-jest': {
-          tsconfig: 'tsconfig.json'
-        }
-      },
       moduleNameMapper: {
         '^@/(.*)$': '<rootDir>/src/$1',
         '^@config/(.*)$': '<rootDir>/src/config/$1',
@@ -43,12 +40,9 @@ module.exports = {
       testEnvironment: 'node',
       testMatch: ['<rootDir>/src/tests/e2e/**/*.test.ts'],
       transform: {
-        '^.+\\.(ts|tsx)$': 'ts-jest'
-      },
-      globals: {
-        'ts-jest': {
+        '^.+\\.(ts|tsx)$': ['ts-jest', {
           tsconfig: 'tsconfig.json'
-        }
+        }]
       },
       // Skip setup file for E2E tests as they manage their own MongoDB
       moduleNameMapper: {
