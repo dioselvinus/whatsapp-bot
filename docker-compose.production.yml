@@ -42,7 +42,7 @@ services:
     env_file:
       - .env.production
     ports:
-      - "3000:3000"
+      - "${SERVICE_PORT:-3000}:3000"
     volumes:
       - ./uploads:/app/uploads
       - ./.wwebjs_auth:/app/.wwebjs_auth
