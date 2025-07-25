@@ -1,6 +1,6 @@
 /**
  * Application configuration management
- * 
+ *
  * @fileoverview Centralized configuration management for the WhatsApp
  * Private Messaging Service, including environment variables, database
  * settings, and service configurations.
@@ -43,12 +43,19 @@ const DEFAULT_CONFIG = {
   puppeteerArgs: [
     '--no-sandbox',
     '--disable-setuid-sandbox',
-    '--disable-dev-shm-usage',
+    '--disable-dev-shm-usage', // Essential
     '--disable-accelerated-2d-canvas',
     '--no-first-run',
     '--no-zygote',
-    '--single-process',
-    '--disable-gpu'
+    '--single-process', // Keep this for now, helps simplify environment
+    '--disable-gpu',
+    '--disable-crash-reporter',
+    // --- New/Revised args for graphics issues ---
+    '--disable-software-rasterizer', // Crucial for your error
+    '--disable-features=Vulkan',     // Explicitly disable Vulkan
+    '--use-gl=swiftshader',          // Force software rendering via SwiftShader
+    '--enable-features=UseOzonePlatform', // Good for modern headless
+    '--ozone-platform=headless',        // Good for modern headless
   ]
 };
 
@@ -59,7 +66,7 @@ const parseEnv = (): Partial<EnvironmentVariables> => {
   return {
     NODE_ENV: process.env.NODE_ENV || DEFAULT_CONFIG.environment,
     PORT: process.env.PORT || DEFAULT_CONFIG.port.toString(),
-    MONGO_URI: process.env.MONGO_URI || DEFAULT_CONFIG.mongoUri,
+    MONGO_URI: process.env.MONGODB_URI || DEFAULT_CONFIG.mongoUri,
     SESSION_TIMEOUT: process.env.SESSION_TIMEOUT || DEFAULT_CONFIG.sessionTimeout.toString(),
     MAX_SESSIONS: process.env.MAX_SESSIONS || DEFAULT_CONFIG.maxSessions.toString(),
     WEBHOOK_SECRET: process.env.WEBHOOK_SECRET || DEFAULT_CONFIG.webhookSecret,

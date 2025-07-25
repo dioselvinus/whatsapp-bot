@@ -4,7 +4,7 @@
 # ============================================================================
 # Base Stage - Common dependencies and setup
 # ============================================================================
-FROM node:18-alpine AS base
+FROM node:20-alpine AS base
 
 # Install system dependencies required for all environments
 RUN apk add --no-cache \
@@ -29,11 +29,15 @@ RUN apk add --no-cache \
 
 # Configure Puppeteer to use system Chromium
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
+    XDG_CONFIG_HOME=/tmp/.chromium_config \
+    XDG_CACHE_HOME=/tmp/.chromium_cache
 
 # Create non-root user for security
 RUN addgroup -g 1001 -S nodejs && \
-    adduser -S whatsapp -u 1001 -G nodejs
+    adduser -S whatsapp -u 1001 -G nodejs && \
+    mkdir -p $XDG_CONFIG_HOME $XDG_CACHE_HOME && \
+    chown -R whatsapp:nodejs $XDG_CONFIG_HOME $XDG_CACHE_HOME
 
 WORKDIR /app
 
