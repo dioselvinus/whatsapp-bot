@@ -1,6 +1,6 @@
 /**
  * Main application entry point
- * 
+ *
  * @fileoverview Entry point for the WhatsApp Private Messaging Service.
  * Sets up the Express server, database connections, middleware, and routing.
  */
@@ -41,10 +41,10 @@ class App {
   private initializeMiddleware(): void {
     // Security middleware
     this.app.use(helmet());
-    
+
     // CORS configuration
     this.app.use(cors({
-      origin: this.config.environment === 'production' ? false : true,
+      origin: this.config.environment !== 'production',
       credentials: true
     }));
 
@@ -110,11 +110,11 @@ class App {
       });
 
       const statusCode = (error as any).statusCode || 500;
-      
+
       res.status(statusCode).json({
         success: false,
-        error: this.config.environment === 'production' 
-          ? 'Internal server error' 
+        error: this.config.environment === 'production'
+          ? 'Internal server error'
           : error.message,
         correlationId: (req as any).correlationId,
         timestamp: new Date().toISOString()
@@ -153,6 +153,10 @@ class App {
   public async start(): Promise<void> {
     try {
       // Connect to database
+      this.logger.info('Connecting to database...');
+      if (!this.config.mongoUri) {
+        throw new Error('MongoDB URI is not configured');
+      }
       await this.dbManager.connect(this.config.mongoUri);
       this.logger.info('Database connected successfully');
 
