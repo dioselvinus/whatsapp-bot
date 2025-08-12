@@ -36,7 +36,6 @@ export const validationSchemas = {
         'string.max': 'Message text cannot exceed 4096 characters'
       }),
     sessionId: Joi.string()
-      .uuid()
       .optional(),
     correlationId: Joi.string()
       .max(255)
@@ -54,7 +53,6 @@ export const validationSchemas = {
    */
   createSession: Joi.object({
     sessionId: Joi.string()
-      .uuid()
       .optional(),
     webhookUrl: Joi.string()
       .uri()
@@ -69,7 +67,6 @@ export const validationSchemas = {
    */
   getMessageHistory: Joi.object({
     sessionId: Joi.string()
-      .uuid()
       .optional(),
     to: Joi.string()
       .pattern(/^\d{10,15}@c\.us$/)

@@ -1,6 +1,6 @@
 /**
  * Session Routes
- * 
+ *
  * @fileoverview Express routes for session-related API endpoints.
  * Provides RESTful API for managing WhatsApp sessions.
  */
@@ -8,9 +8,8 @@
 import { Router, Request, Response } from 'express';
 import { SessionController } from '../controllers/session.controller';
 import { RequestWithCorrelation } from '../types';
-import { 
+import {
   validateCreateSession,
-  validateUuidParam,
   validatePagination
 } from '../utils/validation';
 
@@ -58,7 +57,7 @@ router.get('/stats', wrapHandler(sessionController.getSessionStats));
  * @param   {string} id - Session ID
  * @returns {SessionInfoResponseDto} Session information
  */
-router.get('/:id', validateUuidParam, wrapHandler(sessionController.getSession));
+router.get('/:id', wrapHandler(sessionController.getSession));
 
 /**
  * @route   DELETE /api/v1/sessions/:id
@@ -67,7 +66,7 @@ router.get('/:id', validateUuidParam, wrapHandler(sessionController.getSession))
  * @param   {string} id - Session ID
  * @returns {DeleteSessionResponseDto} Deletion confirmation
  */
-router.delete('/:id', validateUuidParam, wrapHandler(sessionController.deleteSession));
+router.delete('/:id', wrapHandler(sessionController.deleteSession));
 
 /**
  * @route   GET /api/v1/sessions/:id/qr
@@ -76,7 +75,7 @@ router.delete('/:id', validateUuidParam, wrapHandler(sessionController.deleteSes
  * @param   {string} id - Session ID
  * @returns {SessionQRResponseDto} QR code data
  */
-router.get('/:id/qr', validateUuidParam, wrapHandler(sessionController.getSessionQR));
+router.get('/:id/qr', wrapHandler(sessionController.getSessionQR));
 
 /**
  * @route   POST /api/v1/sessions/:id/restart
@@ -85,6 +84,6 @@ router.get('/:id/qr', validateUuidParam, wrapHandler(sessionController.getSessio
  * @param   {string} id - Session ID
  * @returns {CreateSessionResponseDto} Restart result
  */
-router.post('/:id/restart', validateUuidParam, wrapHandler(sessionController.restartSession));
+router.post('/:id/restart', wrapHandler(sessionController.restartSession));
 
 export { router as sessionRoutes };
