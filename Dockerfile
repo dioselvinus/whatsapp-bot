@@ -200,11 +200,11 @@ ENTRYPOINT ["dumb-init", "--"]
 CMD ["node", "--enable-source-maps", "--trace-warnings", "dist/index.js"]
 
 # Metadata and labels
-LABEL maintainer="WhatsApp Service Team" \
-      version="2.0.0" \
-      description="Unified WhatsApp Private Messaging Service" \
+LABEL maintainer="Phiraka Research and Development Team" \
+      version="2.1.1" \
+      description="WhatsApp Private Messaging Service" \
       org.opencontainers.image.title="WhatsApp Private Messaging Service" \
       org.opencontainers.image.description="Multi-stage Docker build for development and production" \
-      org.opencontainers.image.version="2.0.0" \
-      org.opencontainers.image.vendor="Your Company" \
+      org.opencontainers.image.version="2.1.1" \
+      org.opencontainers.image.vendor="Phiraka" \
       org.opencontainers.image.licenses="MIT"
