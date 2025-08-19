@@ -5,9 +5,9 @@
  * Sets up the Express server, database connections, middleware, and routing.
  */
 
-import express, { Application } from 'express';
+import express, { Application, Request, Response } from 'express';
 import helmet from 'helmet';
-import cors from 'cors';
+import cors, { CorsOptionsDelegate } from 'cors';
 import rateLimit from 'express-rate-limit';
 
 import { getConfig } from './config/index';
@@ -43,19 +43,56 @@ class App {
     this.app.use(helmet());
 
     // CORS configuration
+    const allowedOrigins = this.config.corsOrigins;
     this.app.use(cors({
-      origin: this.config.environment !== 'production',
+      origin: ((origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+        if (!origin) return callback(null, true); // allow non-browser requests
+        if (allowedOrigins.length === 0) {
+          // If none configured, allow all in non-production, restrict in production
+          if (this.config.environment !== 'production') return callback(null, true);
+          return callback(new Error('CORS blocked'), false);
+        }
+        if (allowedOrigins.includes(origin)) return callback(null, true);
+        return callback(new Error('CORS blocked'), false);
+      }) as CorsOptionsDelegate,
       credentials: true
     }));
 
     // Rate limiting
+    const rlCfg = this.config.rateLimit;
+    if (rlCfg.trustProxy) {
+      this.app.set('trust proxy', 1);
+    }
     this.app.use(rateLimit({
-      windowMs: this.config.rateLimit.windowMs,
-      max: this.config.rateLimit.max,
-      skipSuccessfulRequests: this.config.rateLimit.skipSuccessfulRequests,
-      skipFailedRequests: this.config.rateLimit.skipFailedRequests,
+      windowMs: rlCfg.windowMs,
+      max: rlCfg.max,
+      skipSuccessfulRequests: rlCfg.skipSuccessfulRequests,
+      skipFailedRequests: rlCfg.skipFailedRequests,
       standardHeaders: true,
-      legacyHeaders: false
+      legacyHeaders: false,
+      keyGenerator: (req: Request): string => {
+        const ip = req.ip || (req.headers['x-forwarded-for'] as string)?.toString().split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+        const sessionField = rlCfg.sessionFieldName || 'sessionId';
+        const sessionId =
+          (req.body && (req.body as any)[sessionField]) ||
+          (req.query && (req.query as any)[sessionField]) ||
+          (req.params && (req.params as any)[sessionField]) ||
+          undefined;
+        const headerVal = rlCfg.headerName ? (req.headers[rlCfg.headerName.toLowerCase()] as string) : undefined;
+        switch (rlCfg.keyStrategy) {
+          case 'header':
+            return headerVal || ip;
+          case 'session':
+            return sessionId || ip;
+          case 'ip+session':
+            return `${ip}:${sessionId || 'none'}`;
+          case 'header+session':
+            return `${headerVal || 'nohdr'}:${sessionId || 'none'}`;
+          case 'ip':
+          default:
+            return ip;
+        }
+      }
     }));
 
     // Body parsing
@@ -71,7 +108,7 @@ class App {
    */
   private initializeRoutes(): void {
     // Health check endpoint
-    this.app.get('/health', (_req, res) => {
+    this.app.get('/health', (_req: Request, res: Response) => {
       res.json({
         status: 'healthy',
         timestamp: new Date().toISOString(),
@@ -87,7 +124,7 @@ class App {
     this.app.use(apiV1, apiRoutes);
 
     // 404 handler
-    this.app.use('*', (req, res) => {
+    this.app.use('*', (req: Request, res: Response) => {
       res.status(404).json({
         success: false,
         error: 'Endpoint not found',

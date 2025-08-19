@@ -311,6 +311,14 @@ export interface RateLimitConfig {
   skipSuccessfulRequests: boolean;
   /** Skip failed requests */
   skipFailedRequests: boolean;
+  /** Strategy for generating rate limit key */
+  keyStrategy?: 'ip' | 'header' | 'session' | 'ip+session' | 'header+session';
+  /** Header name to read client identifier from (when using 'header' or composite strategies) */
+  headerName?: string;
+  /** Whether to trust proxy headers (needed when running behind reverse proxy) */
+  trustProxy?: boolean;
+  /** Session field name to extract (body/query/params) when using session strategies */
+  sessionFieldName?: string; // defaults to sessionId
 }
 
 /**
@@ -370,6 +378,8 @@ export interface AppConfig {
     headless: boolean;
     args: string[];
   };
+  /** Allowed CORS origins (empty array => allow all in non-production) */
+  corsOrigins: string[];
 }
 
 /**

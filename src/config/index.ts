@@ -12,34 +12,34 @@ import { AppConfig, RateLimitConfig, WebhookConfig, WebhookEventType } from '../
  * Environment variables interface
  */
 interface EnvironmentVariables {
+  CORS_ORIGINS?: string;
+  LOG_LEVEL: string;
+  MAX_SESSIONS: string;
+  MONGO_URI: string;
   NODE_ENV: string;
   PORT: string;
-  MONGO_URI: string;
+  PUPPETEER_ARGS: string;
+  PUPPETEER_HEADLESS: string;
+  RATE_LIMIT_HEADER_NAME?: string;
+  RATE_LIMIT_KEY_STRATEGY?: string;
+  RATE_LIMIT_MAX: string;
+  RATE_LIMIT_SESSION_FIELD?: string;
+  RATE_LIMIT_TRUST_PROXY?: string;
+  RATE_LIMIT_WINDOW: string;
   SESSION_TIMEOUT: string;
-  MAX_SESSIONS: string;
   WEBHOOK_SECRET: string;
   WEBHOOK_URLS: string;
-  RATE_LIMIT_MAX: string;
-  RATE_LIMIT_WINDOW: string;
-  LOG_LEVEL: string;
-  PUPPETEER_HEADLESS: string;
-  PUPPETEER_ARGS: string;
 }
 
 /**
  * Default configuration values
  */
 const DEFAULT_CONFIG = {
-  port: 3000,
   environment: 'development',
-  mongoUri: 'mongodb://localhost:27017/whatsapp-messaging',
-  sessionTimeout: 24 * 60 * 60 * 1000, // 24 hours
-  maxSessions: 10,
-  webhookSecret: 'default-webhook-secret',
-  rateLimitMax: 100,
-  rateLimitWindow: 15 * 60 * 1000, // 15 minutes
   logLevel: 'info',
-  puppeteerHeadless: true,
+  maxSessions: 10,
+  mongoUri: 'mongodb://localhost:27017/whatsapp-messaging',
+  port: 3000,
   puppeteerArgs: [
     '--no-sandbox',
     '--disable-setuid-sandbox',
@@ -50,13 +50,21 @@ const DEFAULT_CONFIG = {
     '--single-process', // Keep this for now, helps simplify environment
     '--disable-gpu',
     '--disable-crash-reporter',
-    // --- New/Revised args for graphics issues ---
     '--disable-software-rasterizer', // Crucial for your error
     '--disable-features=Vulkan',     // Explicitly disable Vulkan
     '--use-gl=swiftshader',          // Force software rendering via SwiftShader
     '--enable-features=UseOzonePlatform', // Good for modern headless
     '--ozone-platform=headless',        // Good for modern headless
-  ]
+  ],
+  puppeteerHeadless: true,
+  rateLimitHeaderName: 'x-api-key',
+  rateLimitKeyStrategy: 'ip',
+  rateLimitMax: 100,
+  rateLimitSessionField: 'sessionId',
+  rateLimitTrustProxy: true,
+  rateLimitWindow: 15 * 60 * 1000, // 15 minutes
+  sessionTimeout: 24 * 60 * 60 * 1000, // 24 hours
+  webhookSecret: 'default-webhook-secret'
 };
 
 /**
@@ -64,18 +72,23 @@ const DEFAULT_CONFIG = {
  */
 const parseEnv = (): Partial<EnvironmentVariables> => {
   return {
+    CORS_ORIGINS: process.env.CORS_ORIGINS || '',
+    LOG_LEVEL: process.env.LOG_LEVEL || DEFAULT_CONFIG.logLevel,
+    MAX_SESSIONS: process.env.MAX_SESSIONS || DEFAULT_CONFIG.maxSessions.toString(),
+    MONGO_URI: process.env.MONGODB_URI || DEFAULT_CONFIG.mongoUri,
     NODE_ENV: process.env.NODE_ENV || DEFAULT_CONFIG.environment,
     PORT: process.env.PORT || DEFAULT_CONFIG.port.toString(),
-    MONGO_URI: process.env.MONGODB_URI || DEFAULT_CONFIG.mongoUri,
-    SESSION_TIMEOUT: process.env.SESSION_TIMEOUT || DEFAULT_CONFIG.sessionTimeout.toString(),
-    MAX_SESSIONS: process.env.MAX_SESSIONS || DEFAULT_CONFIG.maxSessions.toString(),
-    WEBHOOK_SECRET: process.env.WEBHOOK_SECRET || DEFAULT_CONFIG.webhookSecret,
-    WEBHOOK_URLS: process.env.WEBHOOK_URLS || '',
-    RATE_LIMIT_MAX: process.env.RATE_LIMIT_MAX || DEFAULT_CONFIG.rateLimitMax.toString(),
-    RATE_LIMIT_WINDOW: process.env.RATE_LIMIT_WINDOW || DEFAULT_CONFIG.rateLimitWindow.toString(),
-    LOG_LEVEL: process.env.LOG_LEVEL || DEFAULT_CONFIG.logLevel,
+    PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || DEFAULT_CONFIG.puppeteerArgs.join(','),
     PUPPETEER_HEADLESS: process.env.PUPPETEER_HEADLESS || DEFAULT_CONFIG.puppeteerHeadless.toString(),
-    PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || DEFAULT_CONFIG.puppeteerArgs.join(',')
+    RATE_LIMIT_HEADER_NAME: process.env.RATE_LIMIT_HEADER_NAME || DEFAULT_CONFIG.rateLimitHeaderName,
+    RATE_LIMIT_KEY_STRATEGY: process.env.RATE_LIMIT_KEY_STRATEGY || DEFAULT_CONFIG.rateLimitKeyStrategy,
+    RATE_LIMIT_MAX: process.env.RATE_LIMIT_MAX || DEFAULT_CONFIG.rateLimitMax.toString(),
+    RATE_LIMIT_SESSION_FIELD: process.env.RATE_LIMIT_SESSION_FIELD || DEFAULT_CONFIG.rateLimitSessionField,
+    RATE_LIMIT_TRUST_PROXY: process.env.RATE_LIMIT_TRUST_PROXY || String(DEFAULT_CONFIG.rateLimitTrustProxy),
+    RATE_LIMIT_WINDOW: process.env.RATE_LIMIT_WINDOW || DEFAULT_CONFIG.rateLimitWindow.toString(),
+    SESSION_TIMEOUT: process.env.SESSION_TIMEOUT || DEFAULT_CONFIG.sessionTimeout.toString(),
+    WEBHOOK_SECRET: process.env.WEBHOOK_SECRET || DEFAULT_CONFIG.webhookSecret,
+    WEBHOOK_URLS: process.env.WEBHOOK_URLS || ''
   };
 };
 
@@ -110,11 +123,15 @@ const parseWebhookConfigs = (webhookUrls: string, webhookSecret: string): Webhoo
 /**
  * Create rate limiting configuration
  */
-const createRateLimitConfig = (max: number, windowMs: number): RateLimitConfig => ({
+const createRateLimitConfig = (max: number, windowMs: number, env: Partial<EnvironmentVariables>): RateLimitConfig => ({
   max,
   windowMs,
   skipSuccessfulRequests: false,
-  skipFailedRequests: false
+  skipFailedRequests: false,
+  keyStrategy: (env.RATE_LIMIT_KEY_STRATEGY as any) || DEFAULT_CONFIG.rateLimitKeyStrategy,
+  headerName: env.RATE_LIMIT_HEADER_NAME || DEFAULT_CONFIG.rateLimitHeaderName,
+  trustProxy: (env.RATE_LIMIT_TRUST_PROXY || String(DEFAULT_CONFIG.rateLimitTrustProxy)) === 'true',
+  sessionFieldName: env.RATE_LIMIT_SESSION_FIELD || DEFAULT_CONFIG.rateLimitSessionField
 });
 
 /**
@@ -158,7 +175,7 @@ const loadConfig = (): AppConfig => {
   }
 
   const webhooks = parseWebhookConfigs(env.WEBHOOK_URLS || '', env.WEBHOOK_SECRET || '');
-  const rateLimit = createRateLimitConfig(rateLimitMax, rateLimitWindow);
+  const rateLimit = createRateLimitConfig(rateLimitMax, rateLimitWindow, env);
 
   return {
     port,
@@ -171,7 +188,8 @@ const loadConfig = (): AppConfig => {
     puppeteer: {
       headless: puppeteerHeadless,
       args: puppeteerArgs
-    }
+    },
+    corsOrigins: env.CORS_ORIGINS ? env.CORS_ORIGINS.split(',').map(o => o.trim()).filter(o => o.length) : []
   };
 };
 
@@ -193,3 +211,5 @@ export const getConfig = (): AppConfig => {
 export const isDevelopment = (): boolean => {
   return getConfig().environment === 'development';
 };
+
+// Note: process is available as a global in Node.js runtime.

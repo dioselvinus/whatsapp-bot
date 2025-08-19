@@ -34,7 +34,8 @@
       "@utils/*": ["utils/*"],
       "@types/*": ["types/*"],
       "@dto/*": ["dto/*"]
-    }
+    },
+    "types": ["node"]
   },
   "include": [
     "src/**/*"
