@@ -21,7 +21,7 @@ export const validationSchemas = {
     to: Joi.string()
       .pattern(/^(62)\d{8,13}$/)
       .required()
-      .custom((value, _helpers) => {
+      .custom((value: string) => {
         return value.endsWith('@c.us') ? value : `${value}@c.us`;
       })
       .messages({
@@ -213,7 +213,6 @@ export const validationSchemas = {
  */
 export const validate = (schema: Joi.ObjectSchema, source: 'body' | 'query' | 'params' = 'body') => {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const logger = Logger.getInstance();
     const correlationId = (req as RequestWithCorrelation).correlationId;
 
     try {
@@ -227,18 +226,11 @@ export const validate = (schema: Joi.ObjectSchema, source: 'body' | 'query' | 'p
       });
 
       if (error) {
-        const validationErrors = error.details.map(detail => ({
+        const validationErrors = error.details.map((detail: Joi.ValidationErrorItem) => ({
           field: detail.path.join('.'),
           message: detail.message,
           value: detail.context?.value
         }));
-
-        logger.warn('Validation failed', {
-          correlationId,
-          errors: validationErrors,
-          source,
-          data: dataToValidate
-        });
 
         res.status(400).json({
           success: false,
@@ -261,6 +253,7 @@ export const validate = (schema: Joi.ObjectSchema, source: 'body' | 'query' | 'p
 
       next();
     } catch (err) {
+      const logger = Logger.getInstance();
       logger.error('Validation middleware error:', err, { correlationId });
       res.status(500).json({
         success: false,

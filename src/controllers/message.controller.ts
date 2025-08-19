@@ -14,6 +14,7 @@ import {
   SendMessageRequestDto,
   GetMessageHistoryResponseDto
 } from '../dto/index';
+import { getConfig } from '../config';
 import { RequestWithCorrelation, MessageFilters, SortOptions, DateFilter, MatchStage, MessageHistoryQuery } from '../types/index';
 import {
   ApiResponse,
@@ -39,14 +40,17 @@ export class MessageController {
     const startTime = Date.now();
 
     try {
-      this.logger.info('Sending message request received', {
+      const body = req.body as unknown as SendMessageRequestDto;
+      const logMeta = {
         correlationId,
-        to: req.body.to,
-        sessionId: req.body.sessionId,
-        hasTemplate: !!req.body.templateId
-      });
+        to: body.to,
+        sessionId: body.sessionId as string | undefined,
+        hasTemplate: !!body.templateId
+      } as const;
 
-      const messageData: SendMessageRequestDto = req.body;
+      this.logger.info('Sending message request received', logMeta as unknown as Record<string, unknown>);
+
+      const messageData: SendMessageRequestDto = body;
 
       // Send the message through WhatsApp service  
       const options: SendMessageOptions = {};
@@ -78,12 +82,15 @@ export class MessageController {
 
       res.status(200).json(response);
     } catch (error) {
-      this.logger.error('Failed to send message:', error, {
+      const body = req.body as unknown as Record<string, unknown>;
+      const errMeta: Record<string, unknown> = {
         correlationId,
-        to: req.body.to,
-        sessionId: req.body.sessionId,
         duration: Date.now() - startTime
-      });
+      };
+      if (typeof body?.['to'] === 'string') errMeta.to = body['to'];
+      if (typeof body?.['sessionId'] === 'string') errMeta.sessionId = body['sessionId'];
+
+      this.logger.error('Failed to send message:', error, errMeta);
 
       const response: ApiResponse<null> = {
         success: false,
@@ -105,6 +112,7 @@ export class MessageController {
     const startTime = Date.now();
 
     try {
+      const query = req.query as unknown as MessageHistoryQuery;
       const {
         sessionId,
         to,
@@ -115,11 +123,11 @@ export class MessageController {
         limit: limitStr = '20',
         sortBy = 'sentAt',
         sortOrder = 'desc'
-      } = req.query as MessageHistoryQuery;
+      } = query;
 
       // Convert string query params to numbers
-      const page = parseInt(pageStr, 10) || 1;
-      const limit = parseInt(limitStr, 10) || 20;
+      const page = parseInt(String(pageStr), 10) || 1;
+      const limit = parseInt(String(limitStr), 10) || 20;
 
       this.logger.info('Message history request received', {
         correlationId,
@@ -169,18 +177,38 @@ export class MessageController {
       const response: ApiResponse<GetMessageHistoryResponseDto> = {
         success: true,
         data: {
-          messages: messages.map(msg => ({
-            messageId: msg._id.toString(),
-            to: msg.to,
-            text: msg.text,
-            status: msg.status as MessageStatus,
-            ack: msg.ack as MessageAck,
-            sessionId: msg.sessionId,
-            sentAt: msg.sentAt.toISOString(),
-            ...(msg.deliveredAt && { deliveredAt: msg.deliveredAt.toISOString() }),
-            ...(msg.readAt && { readAt: msg.readAt.toISOString() }),
-            ...(msg.correlationId && { correlationId: msg.correlationId })
-          })),
+          messages: messages.map((msg: unknown) => {
+            const m = msg as {
+              _id: { toString(): string } | string;
+              to: string;
+              isSensitive?: boolean;
+              maskedText?: string;
+              text: string;
+              status: MessageStatus | string;
+              ack?: MessageAck | number;
+              sessionId: string;
+              sentAt: Date;
+              deliveredAt?: Date;
+              readAt?: Date;
+              correlationId?: string;
+              templateId?: string;
+              templateVariables?: Record<string, string>;
+            };
+
+            return {
+              messageId: typeof m._id === 'string' ? m._id : m._id.toString(),
+              to: m.to,
+              text: m.isSensitive && m.maskedText ? m.maskedText : m.text,
+              status: m.status as MessageStatus,
+              ack: m.ack as MessageAck,
+              sessionId: m.sessionId,
+              sentAt: m.sentAt.toISOString(),
+              ...(m.deliveredAt && { deliveredAt: m.deliveredAt.toISOString() }),
+              ...(m.readAt && { readAt: m.readAt.toISOString() }),
+              ...(m.correlationId && { correlationId: m.correlationId }),
+              ...(m.isSensitive ? { isSensitive: true, sensitiveCategory: (m as { sensitiveCategory?: string }).sensitiveCategory, maskedText: m.maskedText } : {})
+            };
+         }),
           total: totalCount,
           page: page,
           limit: limit,
@@ -227,7 +255,7 @@ export class MessageController {
     const startTime = Date.now();
 
     try {
-      const { id } = req.params;
+      const { id } = req.params as { id: string };
 
       this.logger.info('Message status request received', {
         correlationId,
@@ -257,6 +285,10 @@ export class MessageController {
         readAt?: string;
         errorMessage?: string;
         retryCount: number;
+        text?: string;
+        isSensitive?: boolean;
+        sensitiveCategory?: string;
+        maskedText?: string;
       }> = {
         success: true,
         data: {
@@ -267,7 +299,9 @@ export class MessageController {
           ...(message.deliveredAt && { deliveredAt: message.deliveredAt.toISOString() }),
           ...(message.readAt && { readAt: message.readAt.toISOString() }),
           ...(message.error?.message && { errorMessage: message.error.message }),
-          retryCount: 0 // Default value since it's not in the schema
+          retryCount: message.retryCount || 0,
+          text: message.isSensitive && message.maskedText ? message.maskedText : message.text,
+          ...(message.isSensitive ? { isSensitive: true, sensitiveCategory: message.sensitiveCategory, maskedText: message.maskedText } : {})
         },
         correlationId,
         timestamp: new Date()
@@ -308,7 +342,7 @@ export class MessageController {
     const startTime = Date.now();
 
     try {
-      const { id } = req.params;
+      const { id } = req.params as { id: string };
 
       this.logger.info('Message retry request received', {
         correlationId,
@@ -340,18 +374,30 @@ export class MessageController {
         res.status(400).json(response);
         return;
       }
+      
+      // Block retry for certain sensitive categories
+      if (message.isSensitive && message.sensitiveCategory) {
+        const cfg = getConfig().sensitivity;
+         if (cfg && Array.isArray(cfg.blockRetryCategories) && cfg.blockRetryCategories.includes(message.sensitiveCategory)) {
+           const response: ApiResponse<null> = {
+             success: false,
+             error: `Retry blocked for sensitive category: ${message.sensitiveCategory}`,
+             correlationId,
+             timestamp: new Date()
+           };
+           res.status(400).json(response);
+           return;
+         }
+       }
 
-      // Retry the message
-      const result = await this.whatsappService.sendMessage(
-        message.to,
-        message.text,
-        { sessionId: message.sessionId }
-      );
+      // Use service-level retry to maintain retryCount & linkage
+      const result = await this.whatsappService.retryMessage(id);
 
       this.logger.info('Message retry successful', {
         correlationId,
         originalMessageId: id,
         newMessageId: result.messageId,
+        parentMessageId: result.parentMessageId,
         duration: Date.now() - startTime
       });
 
@@ -390,11 +436,12 @@ export class MessageController {
     const startTime = Date.now();
 
     try {
+      const rawQuery = req.query as unknown as { sessionId?: string; startDate?: string; endDate?: string };
       const {
         sessionId,
         startDate,
         endDate
-      } = req.query as { sessionId?: string; startDate?: string; endDate?: string };
+      } = rawQuery;
 
       this.logger.info('Message stats request received', {
         correlationId,
@@ -437,7 +484,7 @@ export class MessageController {
       const formattedStats = {
         total: totalCount,
         byStatus: Object.values(MessageStatus).reduce((acc, status) => {
-          const stat = stats.find(s => s._id === status);
+          const stat = stats.find((s: { _id: string; count: number; avgRetryCount?: number }) => s._id === status);
           acc[status] = {
             count: stat?.count || 0,
             avgRetryCount: stat?.avgRetryCount || 0
@@ -445,7 +492,7 @@ export class MessageController {
           return acc;
         }, {} as Record<string, { count: number; avgRetryCount: number }>),
         successRate: totalCount > 0 ? 
-          ((stats.find(s => s._id === MessageStatus.DELIVERED)?.count || 0) / totalCount * 100).toFixed(2) + '%' :
+          ((stats.find((s: { _id: string; count: number }) => s._id === MessageStatus.DELIVERED)?.count || 0) / totalCount * 100).toFixed(2) + '%' :
           '0%'
       };
 

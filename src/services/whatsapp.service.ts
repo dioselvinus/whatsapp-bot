@@ -1,3 +1,4 @@
+/// <reference types="node" />
 /**
  * WhatsApp Service Manager
  *
@@ -23,18 +24,53 @@ import {
   SessionStatus,
   WebhookEventType
 } from '../types/index';
-import {Message, Session} from '../models/index';
+import {Message, Session, Template} from '../models/index';
 import {getConfig} from '../config/index';
 import {Logger} from '../utils/logger';
+import { detectAndRedactSensitive } from '../utils/sensitivity';
+
+// Local helper types to avoid ad-hoc `any` usages in event handlers and DB lean results
+type WWebjsMessage = { id: { id: string }; from?: string; body?: string; timestamp?: number };
+type LeanMessage = {
+  _id: { toString(): string } | string;
+  messageId: string;
+  to: string;
+  isSensitive?: boolean;
+  maskedText?: string;
+  text: string;
+  status: MessageStatus | string;
+  ack?: MessageAck | number;
+  sessionId: string;
+  sentAt: Date;
+  deliveredAt?: Date;
+  readAt?: Date;
+  correlationId?: string;
+  templateId?: string;
+  templateVariables?: Record<string, string>;
+  error?: MessageError;
+  sensitiveCategory?: string;
+};
+
+type SessionDoc = {
+  sessionId: string;
+  status: SessionStatus;
+  createdAt: Date;
+  lastActivity: Date;
+  isActive: boolean;
+  phoneNumber?: string;
+  qrCode?: string;
+  metadata?: Record<string, unknown>;
+};
 
 /**
  * Interface for message sending options
  */
 export interface SendMessageOptions {
   sessionId?: string;
-  correlationId?: string;
-  templateId?: string;
-  templateVariables?: Record<string, string>;
+  correlationId?: string | undefined;
+  templateId?: string | undefined;
+  templateVariables?: Record<string, string> | undefined;
+  parentMessageId?: string | undefined; // for retry linkage (optional)
 }
 
 /**
@@ -55,11 +91,26 @@ export class WhatsAppService extends EventEmitter {
   private logger = Logger.getInstance();
   private config = getConfig();
   private mongoStore: typeof MongoStore | null = null;
+  // Use unknown for timer handle to avoid cross-environment timer typing issues
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private retryWorkerTimer: any = null;
 
   private constructor() {
     super();
     this.initializeMongoStore();
     this.restoreActiveSessions();
+    this.initializeRetryWorker();
+  }
+
+  // Provide explicit typings for event methods to satisfy TypeScript in this class
+  public emit(event: string, ...args: unknown[]): boolean {
+    // Delegate to EventEmitter implementation
+    return (super.emit as unknown as (...a: unknown[]) => boolean)(event, ...args);
+  }
+
+  public removeAllListeners(): this {
+    super.removeAllListeners();
+    return this;
   }
 
   /**
@@ -328,27 +379,30 @@ export class WhatsAppService extends EventEmitter {
     });
 
     // Handle message acknowledgments
-    client.on('message_ack', async (msg, ack) => {
+    client.on('message_ack', async (msg: unknown, ack: unknown) => {
       try {
-        await this.handleMessageAck(msg.id.id, ack);
+        const m = msg as WWebjsMessage;
+        const ackNum = typeof ack === 'number' ? ack : parseInt(String(ack), 10);
+        await this.handleMessageAck(m.id.id, ackNum as MessageAck);
       } catch (error) {
         this.logger.error(`Failed to handle message ACK for session ${sessionId}:`, error);
       }
     });
 
     // Handle incoming messages (for webhook notifications)
-    client.on('message', async (msg) => {
+    client.on('message', async (msg: unknown) => {
       try {
+        const m = msg as WWebjsMessage;
         // Only handle direct messages, not group messages
-        if (msg.from.includes('@c.us')) {
+        if (m?.from && m.from.includes('@c.us')) {
           this.emit('message:received', {
             type: WebhookEventType.MESSAGE_RECEIVED,
             timestamp: new Date(),
             sessionId,
             data: {
-              from: msg.from,
-              text: msg.body,
-              timestamp: new Date(msg.timestamp * 1000)
+              from: m.from,
+              text: m.body,
+              timestamp: m.timestamp ? new Date(m.timestamp * 1000) : new Date()
             }
           });
         }
@@ -367,7 +421,7 @@ export class WhatsAppService extends EventEmitter {
     qrCode?: string,
     phoneNumber?: string
   ): Promise<void> {
-    const updateData: any = {
+    const updateData: Record<string, unknown> = {
       status,
       lastActivity: new Date()
     };
@@ -439,33 +493,71 @@ export class WhatsAppService extends EventEmitter {
       throw new Error(`WhatsApp client not connected for session: ${sessionId}. State: ${clientState}`);
     }
 
-    const messageId = uuidv4();
     const now = new Date();
 
-    // Create message document
-    // TODO: history later
-    // const messageDoc = new Message({
-    //   messageId,
-    //   sessionId,
-    //   to,
-    //   text,
-    //   status: MessageStatus.PENDING,
-    //   sentAt: now,
-    //   correlationId: options.correlationId,
-    //   templateId: options.templateId,
-    //   templateVariables: options.templateVariables
-    // });
+    // Apply template if provided first
+    let finalText = text;
+    if (options.templateId) {
+      const template = await Template.findByTemplateId(options.templateId);
+      if (!template || !template.isActive) {
+        throw new Error(`Template not found or inactive: ${options.templateId}`);
+      }
+      if (template.variables && Array.isArray(template.variables) && options.templateVariables) {
+        finalText = template.content;
+        for (const variable of template.variables) {
+          const value = options.templateVariables[variable.name];
+          if (variable.required && (value === undefined || value === null)) {
+            throw new Error(`Missing required template variable: ${variable.name}`);
+          }
+          if (value !== undefined) {
+            finalText = finalText.replace(new RegExp(`{{\\s*${variable.name}\\s*}}`, 'g'), String(value));
+          }
+        }
+        finalText = finalText.replace(/{{\s*[^}]+\s*}}/g, '');
+      } else if (template.content) {
+        finalText = template.content;
+      }
+    }
+
+    // Sensitivity detection AFTER template resolution
+    const sensitivity = detectAndRedactSensitive(finalText);
+    const storedText = sensitivity.isSensitive ? sensitivity.redactedText : finalText;
+    const maskedText = sensitivity.isSensitive ? sensitivity.maskedText : finalText;
+
+    // Create initial message record (pending) so history/statistics work even if send fails
+    const pendingDoc = new Message({
+      messageId: `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      sessionId,
+      to,
+      text: storedText,
+      status: MessageStatus.PENDING,
+      ack: MessageAck.ACK_PENDING,
+      sentAt: now,
+      correlationId: options.correlationId,
+      templateId: options.templateId,
+      templateVariables: options.templateVariables,
+      retryCount: 0,
+      isSensitive: sensitivity.isSensitive,
+      sensitiveCategory: sensitivity.category,
+      maskedText: sensitivity.isSensitive ? maskedText : undefined,
+      protectedFragments: sensitivity.isSensitive ? sensitivity.fragments : undefined,
+      parentMessageId: options.parentMessageId
+    });
+
+    await pendingDoc.save();
+
+    const pendingDbId = (pendingDoc as { _id?: unknown })._id ? String((pendingDoc as { _id?: unknown })._id) : pendingDoc.messageId;
 
     try {
-      // await messageDoc.save();
+      // Send message via WhatsApp using ORIGINAL (unredacted) finalText
+      const sent = await client.sendMessage(to, finalText);
 
-      // Send message via WhatsApp
-      await client.sendMessage(to, text);
-
-      // Update message status with WhatsApp message ID
-      // messageDoc.status = MessageStatus.SENT;
-      // messageDoc.ack = MessageAck.ACK_SERVER;
-      // await messageDoc.save();
+      // Update stored doc with real WhatsApp message id & status
+      pendingDoc.messageId = sent.id.id; // wwebjs internal id used for ACK tracking
+      pendingDoc.status = MessageStatus.SENT;
+      pendingDoc.ack = MessageAck.ACK_SERVER;
+      pendingDoc.retryCount = 0;
+      await pendingDoc.save();
 
       this.emit('message:sent', {
         type: WebhookEventType.MESSAGE_SENT,
@@ -473,32 +565,43 @@ export class WhatsAppService extends EventEmitter {
         sessionId,
         correlationId: options.correlationId,
         data: {
-          messageId,
+          messageId: sent.id.id,
           to,
-          text,
+          text: finalText,
           status: MessageStatus.SENT,
-          ack: MessageAck.ACK_SERVER,
+          ack: MessageAck.ACK_SERVER
         }
       });
 
-      this.logger.info(`Message sent: ${messageId} to ${to} via session ${sessionId}`);
+      this.logger.info(`Message sent (dbId=${pendingDbId} waId=${sent.id.id}) to ${to} via session ${sessionId}`, {
+        ...(options.correlationId ? { correlationId: options.correlationId } : {}),
+        sensitive: sensitivity.isSensitive,
+        category: sensitivity.category,
+        textPreview: sensitivity.isSensitive ? '[SENSITIVE]' : finalText.slice(0,80)
+      });
 
+      // Return API-facing object using Mongo _id as external id (aligns with controllers/history/status lookups)
       return {
-        messageId,
+        messageId: pendingDbId,
         sessionId,
         to,
-        text,
+        text: sensitivity.isSensitive ? maskedText : finalText,
         status: MessageStatus.SENT,
         ack: MessageAck.ACK_SERVER,
-        sentAt: now,
-        ...(options.correlationId && {correlationId: options.correlationId}),
-        ...(options.templateId && {templateId: options.templateId}),
-        ...(options.templateVariables && {templateVariables: options.templateVariables})
+        sentAt: pendingDoc.sentAt,
+        ...(options.correlationId && { correlationId: options.correlationId }),
+        ...(options.templateId && { templateId: options.templateId }),
+        ...(options.templateVariables && { templateVariables: options.templateVariables }),
+        ...(options.parentMessageId && { parentMessageId: options.parentMessageId }),
+        ...(sensitivity.isSensitive && { isSensitive: true, sensitiveCategory: sensitivity.category, maskedText })
       };
     } catch (error) {
-      this.logger.error(`Failed to send message ${messageId} via session ${sessionId}:`, error);
+      this.logger.error(`Failed to send message (dbId=${pendingDbId}) via session ${sessionId}:`, error, {
+        ...(options.correlationId ? { correlationId: options.correlationId } : {}),
+        sensitive: sensitivity.isSensitive,
+        category: sensitivity.category
+      });
 
-      // Update message with error
       const errorInfo: MessageError = {
         code: 'SEND_FAILED',
         message: error instanceof Error ? error.message : 'Unknown error',
@@ -506,9 +609,11 @@ export class WhatsAppService extends EventEmitter {
         retryable: true
       };
 
-      // messageDoc.status = MessageStatus.FAILED;
-      // messageDoc.error = errorInfo;
-      // await messageDoc.save();
+      // Persist failure
+      pendingDoc.status = MessageStatus.FAILED;
+      pendingDoc.error = errorInfo;
+      pendingDoc.retryCount = (pendingDoc.retryCount || 0);
+      await pendingDoc.save();
 
       this.emit('message:failed', {
         type: WebhookEventType.MESSAGE_FAILED,
@@ -516,9 +621,9 @@ export class WhatsAppService extends EventEmitter {
         sessionId,
         correlationId: options.correlationId,
         data: {
-          messageId,
+          messageId: pendingDoc.messageId,
           to,
-          text,
+          text: finalText,
           status: MessageStatus.FAILED,
           error: errorInfo
         }
@@ -646,16 +751,19 @@ export class WhatsAppService extends EventEmitter {
     ]);
 
     return {
-      sessions: sessions.map(session => ({
-        sessionId: session.sessionId,
-        status: session.status,
-        createdAt: session.createdAt,
-        lastActivity: session.lastActivity,
-        isActive: session.isActive,
-        ...(session.phoneNumber && {phoneNumber: session.phoneNumber}),
-        ...(session.qrCode && {qrCode: session.qrCode}),
-        ...(session.metadata && {metadata: session.metadata})
-      })),
+      sessions: sessions.map((session: unknown) => {
+        const s = session as SessionDoc;
+        return {
+          sessionId: s.sessionId,
+          status: s.status,
+          createdAt: s.createdAt,
+          lastActivity: s.lastActivity,
+          isActive: s.isActive,
+          ...(s.phoneNumber && { phoneNumber: s.phoneNumber }),
+          ...(s.qrCode && { qrCode: s.qrCode }),
+          ...(s.metadata && { metadata: s.metadata })
+        };
+      }),
       total
     };
   }
@@ -742,11 +850,12 @@ export class WhatsAppService extends EventEmitter {
       return null;
     }
 
+    const displayText = message.isSensitive && message.maskedText ? message.maskedText : message.text;
     return {
       messageId: message.messageId,
       sessionId: message.sessionId,
       to: message.to,
-      text: message.text,
+      text: displayText,
       status: message.status,
       ack: message.ack || MessageAck.ACK_PENDING,
       sentAt: message.sentAt,
@@ -755,7 +864,8 @@ export class WhatsAppService extends EventEmitter {
       ...(message.correlationId && {correlationId: message.correlationId}),
       ...(message.templateId && {templateId: message.templateId}),
       ...(message.templateVariables && {templateVariables: message.templateVariables}),
-      ...(message.error && {error: message.error})
+      ...(message.error && {error: message.error}),
+      ...(message.isSensitive ? { isSensitive: true, sensitiveCategory: message.sensitiveCategory, maskedText: message.maskedText } : {})
     };
   }
 
@@ -820,21 +930,26 @@ export class WhatsAppService extends EventEmitter {
     const totalPages = Math.ceil(total / limit);
 
     return {
-      messages: messages.map(msg => ({
-        messageId: msg.messageId,
-        sessionId: msg.sessionId,
-        to: msg.to,
-        text: msg.text,
-        status: msg.status,
-        ack: msg.ack || MessageAck.ACK_PENDING,
-        sentAt: msg.sentAt,
-        ...(msg.deliveredAt && {deliveredAt: msg.deliveredAt}),
-        ...(msg.readAt && {readAt: msg.readAt}),
-        ...(msg.correlationId && {correlationId: msg.correlationId}),
-        ...(msg.templateId && {templateId: msg.templateId}),
-        ...(msg.templateVariables && {templateVariables: msg.templateVariables}),
-        ...(msg.error && {error: msg.error})
-      })),
+      messages: messages.map((msg: unknown) => {
+        const m = msg as LeanMessage;
+        const displayText = m.isSensitive && m.maskedText ? m.maskedText : m.text;
+        return {
+          messageId: typeof m._id === 'string' ? m._id : m._id.toString(),
+          sessionId: m.sessionId,
+          to: m.to,
+          text: displayText,
+          status: m.status as MessageStatus,
+          ack: (m.ack as MessageAck) || MessageAck.ACK_PENDING,
+          sentAt: m.sentAt,
+          ...(m.deliveredAt && { deliveredAt: m.deliveredAt }),
+          ...(m.readAt && { readAt: m.readAt }),
+          ...(m.correlationId && { correlationId: m.correlationId }),
+          ...(m.templateId && { templateId: m.templateId }),
+          ...(m.templateVariables && { templateVariables: m.templateVariables }),
+          ...(m.error && { error: m.error }),
+          ...(m.isSensitive ? { isSensitive: true, sensitiveCategory: m.sensitiveCategory, maskedText: m.maskedText } : {})
+        };
+      }),
       total,
       page,
       limit,
@@ -845,11 +960,94 @@ export class WhatsAppService extends EventEmitter {
   }
 
   /**
+   * Initialize background retry worker
+   */
+  private initializeRetryWorker(): void {
+    const cfg = this.config.retryWorker;
+    if (!cfg?.enabled) {
+      this.logger.info('Retry worker disabled');
+      return;
+    }
+    const scheduleNext = (): void => {
+      const jitter = Math.floor(Math.random() * (cfg.jitterMs || 0));
+      this.retryWorkerTimer = setTimeout(() => {
+        this.runRetryCycle().catch(err => {
+          this.logger.error('Retry worker cycle error:', err);
+        }).finally(() => scheduleNext());
+      }, cfg.intervalMs + jitter);
+    };
+    this.logger.info('Starting retry worker', {
+      intervalMs: cfg.intervalMs,
+      batchSize: cfg.batchSize,
+      maxRetries: cfg.maxRetries,
+      jitterMs: cfg.jitterMs
+    });
+    scheduleNext();
+  }
+
+  /**
+   * Execute one retry cycle
+   */
+  private async runRetryCycle(): Promise<void> {
+    const { batchSize, maxRetries } = this.config.retryWorker;
+    const start = Date.now();
+    // Fetch retryable failed messages ordered by lastRetryAt (oldest first)
+    const candidates = await Message.find({
+      status: MessageStatus.FAILED,
+      'error.retryable': true,
+      $or: [
+        { retryCount: { $lt: maxRetries } },
+        { retryCount: { $exists: false } }
+      ]
+    })
+      .sort({ lastRetryAt: 1, sentAt: 1 })
+      .limit(batchSize)
+      .lean();
+
+    if (!candidates.length) {
+      this.logger.debug('Retry worker: no retryable messages this cycle');
+      return;
+    }
+
+    this.logger.info('Retry worker: processing failed messages', {
+      count: candidates.length
+    });
+
+    for (const msg of candidates) {
+      try {
+        const msgId = (msg as { _id: unknown })._id;
+        const msgIdStr = typeof msgId === 'string' ? msgId : String(msgId);
+        await this.retryMessage(msgIdStr);
+        this.logger.info('Retry worker: message retried', {
+          originalMessageId: msgIdStr
+        });
+      } catch (err) {
+        const msgId = (msg as { _id: unknown })._id;
+        const msgIdStr = typeof msgId === 'string' ? msgId : String(msgId);
+        this.logger.warn('Retry worker: retry attempt failed', {
+          messageId: msgIdStr,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }
+
+    this.logger.info('Retry worker cycle complete', {
+      durationMs: Date.now() - start,
+      processed: candidates.length
+    });
+  }
+
+  /**
    * Shutdown all sessions and cleanup
    */
   public async shutdown(): Promise<void> {
     this.logger.info('Shutting down WhatsApp service...');
 
+    if (this.retryWorkerTimer) {
+      clearTimeout(this.retryWorkerTimer as ReturnType<typeof setTimeout>);
+      this.retryWorkerTimer = null;
+      this.logger.info('Retry worker stopped');
+    }
     // Logout all active sessions
     const logoutPromises = Array.from(this.clients.keys()).map(sessionId =>
       this.logoutSession(sessionId)
@@ -861,5 +1059,54 @@ export class WhatsAppService extends EventEmitter {
     this.removeAllListeners();
 
     this.logger.info('WhatsApp service shutdown complete');
+  }
+
+  /**
+   * Retry a failed message (creates a new message linked to original)
+   */
+  public async retryMessage(originalId: string): Promise<PrivateMessage> {
+    const original = await Message.findById(originalId);
+    if (!original) {
+      throw new Error('Message not found');
+    }
+    if (original.status !== MessageStatus.FAILED) {
+      throw new Error('Only failed messages can be retried');
+    }
+    const cfg = this.config.sensitivity;
+    if (original.isSensitive && original.sensitiveCategory && cfg.blockRetryCategories.includes(original.sensitiveCategory)) {
+      throw new Error(`Retry blocked for sensitive category: ${original.sensitiveCategory}`);
+    }
+
+    // Increment retry metadata on original
+    original.retryCount = (original.retryCount || 0) + 1;
+    original.lastRetryAt = new Date();
+    await original.save();
+
+    // Use maskedText for sending? Need original text but we only stored redacted.
+    // For security we DO NOT resend if original sensitive raw value lost.
+    // We'll resend the redacted version which contains placeholders.
+    const resendText = original.isSensitive && original.maskedText ? original.maskedText : original.text;
+
+    const newMsg = await this.sendMessage(
+      original.to,
+      resendText,
+      {
+        sessionId: original.sessionId,
+        correlationId: original.correlationId as string | undefined,
+        templateId: original.templateId,
+        templateVariables: original.templateVariables as Record<string, string> | undefined,
+        parentMessageId: String((original as { _id: unknown })._id)
+      }
+    );
+
+    await Message.findByIdAndUpdate(newMsg.messageId, {
+      parentMessageId: String((original as { _id: unknown })._id)
+    });
+
+    return {
+      ...newMsg,
+      parentMessageId: String((original as { _id: unknown })._id),
+      retryCount: 0
+    };
   }
 }

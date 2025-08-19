@@ -163,6 +163,31 @@ const messageSchema = new Schema<MessageDocument>({
     type: String,
     required: true
   },
+  // --- Sensitivity / redaction fields ---
+  isSensitive: {
+    type: Boolean,
+    default: false,
+    index: true
+  },
+  sensitiveCategory: {
+    type: String,
+    index: true,
+    default: undefined
+  },
+  maskedText: {
+    type: String,
+    default: undefined
+  },
+  protectedFragments: [
+    {
+      originalType: { type: String, required: true },
+      placeholder: { type: String, required: true },
+      hash: { type: String, default: undefined },
+      algo: { type: String, default: undefined },
+      createdAt: { type: Date, default: Date.now }
+    }
+  ],
+  // --- end sensitivity fields ---
   status: {
     type: String,
     enum: Object.values(MessageStatus),
@@ -206,6 +231,20 @@ const messageSchema = new Schema<MessageDocument>({
     message: String,
     timestamp: Date,
     retryable: Boolean
+  },
+  retryCount: {
+    type: Number,
+    default: 0,
+    index: true
+  },
+  parentMessageId: {
+    type: String,
+    index: true,
+    sparse: true
+  },
+  lastRetryAt: {
+    type: Date,
+    default: undefined
   }
 }, {
   timestamps: true,
@@ -278,6 +317,7 @@ messageSchema.index({ to: 1, sentAt: -1 });
 messageSchema.index({ status: 1, sentAt: -1 });
 messageSchema.index({ correlationId: 1 });
 messageSchema.index({ templateId: 1 });
+messageSchema.index({ sensitiveCategory: 1 });
 
 templateSchema.index({ category: 1, isActive: 1 });
 templateSchema.index({ name: 1 });

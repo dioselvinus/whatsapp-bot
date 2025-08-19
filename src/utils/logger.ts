@@ -26,13 +26,13 @@ export enum LogLevel {
 /**
  * Interface for structured log metadata
  */
-interface LogMetadata {
-  correlationId?: string;
-  sessionId?: string;
-  messageId?: string;
-  userId?: string;
-  operation?: string;
-  duration?: number;
+export interface LogMetadata {
+  correlationId?: string | undefined;
+  sessionId?: string | undefined;
+  messageId?: string | undefined;
+  userId?: string | undefined;
+  operation?: string | undefined;
+  duration?: number | undefined;
   [key: string]: unknown;
 }
 

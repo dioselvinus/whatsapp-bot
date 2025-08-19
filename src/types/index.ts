@@ -10,10 +10,9 @@ import { Request } from 'express';
 
 /**
  * Extended Express Request interface with correlation ID
+ * Provide unknown types for body, query and params to avoid 'any' usage
  */
-export interface RequestWithCorrelation extends Request {
-  correlationId: string;
-}
+export type RequestWithCorrelation = Request & { correlationId?: string };
 
 /**
  * MongoDB filter options for message queries
@@ -184,6 +183,20 @@ export interface PrivateMessage {
   templateVariables?: Record<string, string>;
   /** Error information if message failed */
   error?: MessageError;
+  /** Number of retries attempted */
+  retryCount?: number;
+  /** Reference to original message for retries */
+  parentMessageId?: string;
+  /** Timestamp of last retry attempt */
+  lastRetryAt?: Date;
+  /** Whether message contains sensitive redacted data */
+  isSensitive?: boolean;
+  /** Top-level category if single primary sensitive fragment */
+  sensitiveCategory?: string;
+  /** Masked/redacted text returned to clients */
+  maskedText?: string;
+  /** Protected fragments metadata (not exposed externally unless privileged) */
+  protectedFragments?: ProtectedFragment[];
 }
 
 /**
@@ -356,6 +369,18 @@ export interface ContactInfo {
 }
 
 /**
+ * Protected fragment metadata for sensitive data handling
+ */
+export interface ProtectedFragment {
+  originalType: string; // category e.g., otp, video_key, access_token
+  placeholder: string; // placeholder used in stored text
+  hash?: string; // hashed value when using hashing
+  // future: cipher?: string;
+  algo?: 'bcrypt';
+  createdAt: Date;
+}
+
+/**
  * Application configuration
  */
 export interface AppConfig {
@@ -380,6 +405,26 @@ export interface AppConfig {
   };
   /** Allowed CORS origins (empty array => allow all in non-production) */
   corsOrigins: string[];
+  /** Background retry worker configuration */
+  retryWorker: {
+    enabled: boolean;
+    intervalMs: number;
+    batchSize: number;
+    maxRetries: number;
+    jitterMs: number;
+  };
+  /** Sensitivity / data protection configuration */
+  sensitivity: {
+    enabled: boolean;
+    otpRegex: string;
+    videoKeyRegex: string;
+    keywords: string[];
+    hashAlgo: 'bcrypt';
+    bcryptRounds: number;
+    maskStyle: 'partial' | 'full';
+    maxFragments: number;
+    blockRetryCategories: string[];
+  };
 }
 
 /**
@@ -395,7 +440,7 @@ export interface ApiResponse<T = unknown> {
   /** Error code */
   errorCode?: string;
   /** Request correlation ID */
-  correlationId: string;
+  correlationId?: string | undefined;
   /** Response timestamp */
   timestamp: Date;
 }

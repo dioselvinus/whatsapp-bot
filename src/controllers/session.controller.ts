@@ -34,12 +34,13 @@ export class SessionController {
     const startTime = Date.now();
 
     try {
+      const body = req.body as unknown as Partial<CreateSessionRequestDto>;
       this.logger.info('Create session request received', {
         correlationId,
-        sessionId: req.body.sessionId
+        sessionId: body?.sessionId
       });
 
-      const sessionData: CreateSessionRequestDto = req.body;
+      const sessionData: CreateSessionRequestDto = body as CreateSessionRequestDto;
 
       // Create the session
       const options: CreateSessionOptions = {};
@@ -72,7 +73,7 @@ export class SessionController {
     } catch (error) {
       this.logger.error('Failed to create session:', error, {
         correlationId,
-        sessionId: req.body.sessionId,
+        sessionId: (req.body as unknown as Partial<CreateSessionRequestDto>)?.sessionId,
         duration: Date.now() - startTime
       });
 
@@ -142,7 +143,7 @@ export class SessionController {
 
       res.status(200).json(response);
     } catch (error) {
-      this.handleControllerError(error, correlationId, startTime, res, 'Failed to retrieve sessions');
+      this.handleControllerError(error, correlationId ?? '', startTime, res, 'Failed to retrieve sessions');
     }
   };
 
@@ -207,15 +208,16 @@ export class SessionController {
    */
   private handleControllerError(
     error: unknown,
-    correlationId: string,
-    startTime: number,
-    res: Response,
-    defaultMessage: string,
+    correlationId?: string,
+    startTime?: number,
+    res?: Response,
+    defaultMessage = 'An error occurred',
     statusCode = 500
   ): void {
+    // Ensure we can still log with optional fields
     this.logger.error(`${defaultMessage}:`, error, {
       correlationId,
-      duration: Date.now() - startTime
+      duration: typeof startTime === 'number' ? Date.now() - startTime : undefined
     });
 
     const response: ApiResponse<null> = {
@@ -225,7 +227,9 @@ export class SessionController {
       timestamp: new Date()
     };
 
-    res.status(statusCode).json(response);
+    if (res) {
+      res.status(statusCode).json(response);
+    }
   }
 
   /**
@@ -237,7 +241,7 @@ export class SessionController {
     const startTime = Date.now();
 
     try {
-      const { id } = req.params;
+      const { id } = req.params as unknown as { id: string };
 
       this.logger.info('Get session request received', {
         correlationId,
@@ -276,7 +280,7 @@ export class SessionController {
     } catch (error) {
       this.logger.error('Failed to retrieve session:', error, {
         correlationId,
-        sessionId: req.params.id,
+        sessionId: req.params.id as string,
         duration: Date.now() - startTime
       });
 
@@ -300,7 +304,7 @@ export class SessionController {
     const startTime = Date.now();
 
     try {
-      const { id } = req.params;
+      const { id } = req.params as unknown as { id: string };
 
       this.logger.info('Delete session request received', {
         correlationId,
@@ -327,7 +331,7 @@ export class SessionController {
     } catch (error) {
       this.logger.error('Failed to delete session:', error, {
         correlationId,
-        sessionId: req.params.id,
+        sessionId: req.params.id as string,
         duration: Date.now() - startTime
       });
 
@@ -351,7 +355,7 @@ export class SessionController {
     const startTime = Date.now();
 
     try {
-      const { id } = req.params;
+      const { id } = req.params as unknown as { id: string };
 
       this.logger.info('Get session QR request received', {
         correlationId,
@@ -389,7 +393,7 @@ export class SessionController {
     } catch (error) {
       this.logger.error('Failed to retrieve session QR:', error, {
         correlationId,
-        sessionId: req.params.id,
+        sessionId: req.params.id as string,
         duration: Date.now() - startTime
       });
 
@@ -413,7 +417,7 @@ export class SessionController {
     const startTime = Date.now();
 
     try {
-      const { id } = req.params;
+      const { id } = req.params as unknown as { id: string };
 
       this.logger.info('Restart session request received', {
         correlationId,
@@ -460,7 +464,7 @@ export class SessionController {
 
       res.status(200).json(response);
     } catch (error) {
-      this.handleControllerError(error, correlationId, startTime, res, 'Failed to restart session');
+      this.handleControllerError(error, correlationId ?? '', startTime, res, 'Failed to restart session');
     }
   };
 
@@ -494,11 +498,11 @@ export class SessionController {
       const formattedStats = {
         total: totalCount,
         byStatus: Object.values(SessionStatus).reduce((acc, status) => {
-          const stat = sessionStats.find(s => s._id === status);
+          const stat = sessionStats.find((s: { _id: string; count: number }) => s._id === status);
           acc[status] = stat?.count || 0;
           return acc;
         }, {} as Record<string, number>),
-        activeCount: sessionStats.find(s => s._id === SessionStatus.READY)?.count || 0
+        activeCount: sessionStats.find((s: { _id: string; count: number }) => s._id === SessionStatus.READY)?.count || 0
       };
 
       const response: ApiResponse<typeof formattedStats> = {

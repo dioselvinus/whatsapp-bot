@@ -7,7 +7,7 @@
 
 import express, { Application, Request, Response } from 'express';
 import helmet from 'helmet';
-import cors, { CorsOptionsDelegate } from 'cors';
+import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 
 import { getConfig } from './config/index';
@@ -54,7 +54,7 @@ class App {
         }
         if (allowedOrigins.includes(origin)) return callback(null, true);
         return callback(new Error('CORS blocked'), false);
-      }) as CorsOptionsDelegate,
+      }) as unknown as any,
       credentials: true
     }));
 

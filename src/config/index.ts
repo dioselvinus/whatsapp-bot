@@ -12,7 +12,7 @@ import { AppConfig, RateLimitConfig, WebhookConfig, WebhookEventType } from '../
  * Environment variables interface
  */
 interface EnvironmentVariables {
-  CORS_ORIGINS?: string;
+  CORS_ORIGINS?: string | undefined;
   LOG_LEVEL: string;
   MAX_SESSIONS: string;
   MONGO_URI: string;
@@ -20,15 +20,29 @@ interface EnvironmentVariables {
   PORT: string;
   PUPPETEER_ARGS: string;
   PUPPETEER_HEADLESS: string;
-  RATE_LIMIT_HEADER_NAME?: string;
-  RATE_LIMIT_KEY_STRATEGY?: string;
+  RATE_LIMIT_HEADER_NAME?: string | undefined;
+  RATE_LIMIT_KEY_STRATEGY?: string | undefined;
   RATE_LIMIT_MAX: string;
-  RATE_LIMIT_SESSION_FIELD?: string;
-  RATE_LIMIT_TRUST_PROXY?: string;
+  RATE_LIMIT_SESSION_FIELD?: string | undefined;
+  RATE_LIMIT_TRUST_PROXY?: string | undefined;
   RATE_LIMIT_WINDOW: string;
+  RETRY_WORKER_BATCH_SIZE?: string | undefined;
+  RETRY_WORKER_ENABLED?: string | undefined;
+  RETRY_WORKER_INTERVAL_MS?: string | undefined;
+  RETRY_WORKER_JITTER_MS?: string | undefined;
+  RETRY_WORKER_MAX_RETRIES?: string | undefined;
   SESSION_TIMEOUT: string;
   WEBHOOK_SECRET: string;
   WEBHOOK_URLS: string;
+  SENSITIVE_ENABLE?: string | undefined;
+  SENSITIVE_REGEX_OTP?: string | undefined;
+  SENSITIVE_REGEX_VIDEO_KEY?: string | undefined;
+  SENSITIVE_KEYWORDS?: string | undefined;
+  SENSITIVE_HASH_ALGO?: string | undefined;
+  SENSITIVE_BCRYPT_ROUNDS?: string | undefined;
+  SENSITIVE_MASK_STYLE?: string | undefined;
+  SENSITIVE_MAX_FRAGMENTS?: string | undefined;
+  SENSITIVE_BLOCK_RETRY_CATEGORIES?: string | undefined;
 }
 
 /**
@@ -63,8 +77,26 @@ const DEFAULT_CONFIG = {
   rateLimitSessionField: 'sessionId',
   rateLimitTrustProxy: true,
   rateLimitWindow: 15 * 60 * 1000, // 15 minutes
+  retryWorker: {
+    enabled: true,
+    intervalMs: 30000,
+    batchSize: 20,
+    maxRetries: 5,
+    jitterMs: 5000
+  },
   sessionTimeout: 24 * 60 * 60 * 1000, // 24 hours
-  webhookSecret: 'default-webhook-secret'
+  webhookSecret: 'default-webhook-secret',
+  sensitivity: {
+    enabled: true,
+    otpRegex: '\\b\\d{6}\\b',
+    videoKeyRegex: '\\b[a-zA-Z0-9]{8,12}\\b',
+    keywords: ['otp','verification','code','token','room','meeting','join'],
+    hashAlgo: 'bcrypt' as const,
+    bcryptRounds: 10,
+    maskStyle: 'partial' as const,
+    maxFragments: 5,
+    blockRetryCategories: ['otp','password']
+  }
 };
 
 /**
@@ -86,9 +118,23 @@ const parseEnv = (): Partial<EnvironmentVariables> => {
     RATE_LIMIT_SESSION_FIELD: process.env.RATE_LIMIT_SESSION_FIELD || DEFAULT_CONFIG.rateLimitSessionField,
     RATE_LIMIT_TRUST_PROXY: process.env.RATE_LIMIT_TRUST_PROXY || String(DEFAULT_CONFIG.rateLimitTrustProxy),
     RATE_LIMIT_WINDOW: process.env.RATE_LIMIT_WINDOW || DEFAULT_CONFIG.rateLimitWindow.toString(),
+    RETRY_WORKER_BATCH_SIZE: process.env.RETRY_WORKER_BATCH_SIZE,
+    RETRY_WORKER_ENABLED: process.env.RETRY_WORKER_ENABLED,
+    RETRY_WORKER_INTERVAL_MS: process.env.RETRY_WORKER_INTERVAL_MS,
+    RETRY_WORKER_JITTER_MS: process.env.RETRY_WORKER_JITTER_MS,
+    RETRY_WORKER_MAX_RETRIES: process.env.RETRY_WORKER_MAX_RETRIES,
     SESSION_TIMEOUT: process.env.SESSION_TIMEOUT || DEFAULT_CONFIG.sessionTimeout.toString(),
     WEBHOOK_SECRET: process.env.WEBHOOK_SECRET || DEFAULT_CONFIG.webhookSecret,
-    WEBHOOK_URLS: process.env.WEBHOOK_URLS || ''
+    WEBHOOK_URLS: process.env.WEBHOOK_URLS || '',
+    SENSITIVE_ENABLE: process.env.SENSITIVE_ENABLE,
+    SENSITIVE_REGEX_OTP: process.env.SENSITIVE_REGEX_OTP,
+    SENSITIVE_REGEX_VIDEO_KEY: process.env.SENSITIVE_REGEX_VIDEO_KEY,
+    SENSITIVE_KEYWORDS: process.env.SENSITIVE_KEYWORDS,
+    SENSITIVE_HASH_ALGO: process.env.SENSITIVE_HASH_ALGO,
+    SENSITIVE_BCRYPT_ROUNDS: process.env.SENSITIVE_BCRYPT_ROUNDS,
+    SENSITIVE_MASK_STYLE: process.env.SENSITIVE_MASK_STYLE,
+    SENSITIVE_MAX_FRAGMENTS: process.env.SENSITIVE_MAX_FRAGMENTS,
+    SENSITIVE_BLOCK_RETRY_CATEGORIES: process.env.SENSITIVE_BLOCK_RETRY_CATEGORIES
   };
 };
 
@@ -123,16 +169,24 @@ const parseWebhookConfigs = (webhookUrls: string, webhookSecret: string): Webhoo
 /**
  * Create rate limiting configuration
  */
-const createRateLimitConfig = (max: number, windowMs: number, env: Partial<EnvironmentVariables>): RateLimitConfig => ({
-  max,
-  windowMs,
-  skipSuccessfulRequests: false,
-  skipFailedRequests: false,
-  keyStrategy: (env.RATE_LIMIT_KEY_STRATEGY as any) || DEFAULT_CONFIG.rateLimitKeyStrategy,
-  headerName: env.RATE_LIMIT_HEADER_NAME || DEFAULT_CONFIG.rateLimitHeaderName,
-  trustProxy: (env.RATE_LIMIT_TRUST_PROXY || String(DEFAULT_CONFIG.rateLimitTrustProxy)) === 'true',
-  sessionFieldName: env.RATE_LIMIT_SESSION_FIELD || DEFAULT_CONFIG.rateLimitSessionField
-});
+const createRateLimitConfig = (max: number, windowMs: number, env: Partial<EnvironmentVariables>): RateLimitConfig => {
+  const allowedKeyStrategies = ['ip','header','session','ip+session','header+session'] as const;
+  const ksCandidate = env.RATE_LIMIT_KEY_STRATEGY;
+  const keyStrategy: RateLimitConfig['keyStrategy'] = (typeof ksCandidate === 'string' && (allowedKeyStrategies as readonly string[]).includes(ksCandidate))
+    ? (ksCandidate as RateLimitConfig['keyStrategy'])
+    : (DEFAULT_CONFIG.rateLimitKeyStrategy as RateLimitConfig['keyStrategy']);
+
+  return ({
+    max,
+    windowMs,
+    skipSuccessfulRequests: false,
+    skipFailedRequests: false,
+    keyStrategy,
+    headerName: env.RATE_LIMIT_HEADER_NAME || DEFAULT_CONFIG.rateLimitHeaderName,
+    trustProxy: (env.RATE_LIMIT_TRUST_PROXY || String(DEFAULT_CONFIG.rateLimitTrustProxy)) === 'true',
+    sessionFieldName: env.RATE_LIMIT_SESSION_FIELD || DEFAULT_CONFIG.rateLimitSessionField
+  } as unknown) as RateLimitConfig;
+};
 
 /**
  * Load and validate application configuration
@@ -151,7 +205,7 @@ const loadConfig = (): AppConfig => {
   const rateLimitMax = parseInt(env.RATE_LIMIT_MAX || '0', 10);
   const rateLimitWindow = parseInt(env.RATE_LIMIT_WINDOW || '0', 10);
   const puppeteerHeadless = env.PUPPETEER_HEADLESS?.toLowerCase() === 'true';
-  const puppeteerArgs = env.PUPPETEER_ARGS?.split(',').map(arg => arg.trim()) || DEFAULT_CONFIG.puppeteerArgs;
+  const puppeteerArgs = env.PUPPETEER_ARGS?.split(',').map((arg: string) => arg.trim()) || DEFAULT_CONFIG.puppeteerArgs;
 
   // Validate numeric values
   if (isNaN(port) || port <= 0 || port > 65535) {
@@ -175,7 +229,14 @@ const loadConfig = (): AppConfig => {
   }
 
   const webhooks = parseWebhookConfigs(env.WEBHOOK_URLS || '', env.WEBHOOK_SECRET || '');
-  const rateLimit = createRateLimitConfig(rateLimitMax, rateLimitWindow, env);
+  const allowedKeyStrategies: RateLimitConfig['keyStrategy'][] = ['ip','header','session','ip+session','header+session'];
+
+  const keyStrategyValue = typeof env.RATE_LIMIT_KEY_STRATEGY === 'string' ? env.RATE_LIMIT_KEY_STRATEGY : DEFAULT_CONFIG.rateLimitKeyStrategy;
+  const keyStrategy = (allowedKeyStrategies as readonly string[]).includes(keyStrategyValue)
+    ? (keyStrategyValue as RateLimitConfig['keyStrategy'])
+    : (DEFAULT_CONFIG.rateLimitKeyStrategy as RateLimitConfig['keyStrategy']);
+
+  const rateLimit = createRateLimitConfig(rateLimitMax, rateLimitWindow, { ...env, RATE_LIMIT_KEY_STRATEGY: keyStrategy });
 
   return {
     port,
@@ -189,7 +250,25 @@ const loadConfig = (): AppConfig => {
       headless: puppeteerHeadless,
       args: puppeteerArgs
     },
-    corsOrigins: env.CORS_ORIGINS ? env.CORS_ORIGINS.split(',').map(o => o.trim()).filter(o => o.length) : []
+    corsOrigins: env.CORS_ORIGINS ? env.CORS_ORIGINS.split(',').map((o: string) => o.trim()).filter((o: string) => o.length) : [],
+    retryWorker: {
+      enabled: env.RETRY_WORKER_ENABLED ? env.RETRY_WORKER_ENABLED === 'true' : DEFAULT_CONFIG.retryWorker.enabled,
+      intervalMs: env.RETRY_WORKER_INTERVAL_MS ? parseInt(env.RETRY_WORKER_INTERVAL_MS, 10) : DEFAULT_CONFIG.retryWorker.intervalMs,
+      batchSize: env.RETRY_WORKER_BATCH_SIZE ? parseInt(env.RETRY_WORKER_BATCH_SIZE, 10) : DEFAULT_CONFIG.retryWorker.batchSize,
+      maxRetries: env.RETRY_WORKER_MAX_RETRIES ? parseInt(env.RETRY_WORKER_MAX_RETRIES, 10) : DEFAULT_CONFIG.retryWorker.maxRetries,
+      jitterMs: env.RETRY_WORKER_JITTER_MS ? parseInt(env.RETRY_WORKER_JITTER_MS, 10) : DEFAULT_CONFIG.retryWorker.jitterMs
+    },
+    sensitivity: {
+      enabled: env.SENSITIVE_ENABLE ? env.SENSITIVE_ENABLE === 'true' : DEFAULT_CONFIG.sensitivity.enabled,
+      otpRegex: env.SENSITIVE_REGEX_OTP || DEFAULT_CONFIG.sensitivity.otpRegex,
+      videoKeyRegex: env.SENSITIVE_REGEX_VIDEO_KEY || DEFAULT_CONFIG.sensitivity.videoKeyRegex,
+      keywords: env.SENSITIVE_KEYWORDS ? env.SENSITIVE_KEYWORDS.split(',').map((k: string) => k.trim()).filter((k: string) => k.length) : DEFAULT_CONFIG.sensitivity.keywords,
+      hashAlgo: (env.SENSITIVE_HASH_ALGO as AppConfig['sensitivity']['hashAlgo']) || DEFAULT_CONFIG.sensitivity.hashAlgo,
+      bcryptRounds: env.SENSITIVE_BCRYPT_ROUNDS ? parseInt(env.SENSITIVE_BCRYPT_ROUNDS, 10) : DEFAULT_CONFIG.sensitivity.bcryptRounds,
+      maskStyle: (env.SENSITIVE_MASK_STYLE as AppConfig['sensitivity']['maskStyle']) || DEFAULT_CONFIG.sensitivity.maskStyle,
+      maxFragments: env.SENSITIVE_MAX_FRAGMENTS ? parseInt(env.SENSITIVE_MAX_FRAGMENTS, 10) : DEFAULT_CONFIG.sensitivity.maxFragments,
+      blockRetryCategories: env.SENSITIVE_BLOCK_RETRY_CATEGORIES ? env.SENSITIVE_BLOCK_RETRY_CATEGORIES.split(',').map((c: string) => c.trim()) : DEFAULT_CONFIG.sensitivity.blockRetryCategories
+    }
   };
 };
 
