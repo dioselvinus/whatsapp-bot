@@ -53,6 +53,9 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
     deploy:
       resources:
         limits:
@@ -66,3 +69,7 @@ services:
     tmpfs:
       - /tmp
       - /app/tmp
+
+volumes:
+  mongodb_data:
+    driver: local
