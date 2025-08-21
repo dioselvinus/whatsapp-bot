@@ -100,7 +100,7 @@ EXPOSE 3000 9229
 
 # Development health check (simpler for faster feedback)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD curl -f http://localhost:3000/health || exit 1
+    CMD curl -f http://localhost:3000/api/v1/health || exit 1
 
 # Use dumb-init for proper signal handling
 ENTRYPOINT ["dumb-init", "--"]
@@ -159,7 +159,7 @@ EXPOSE 3000
 
 # Enhanced health check with comprehensive validation
 HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:3000/health || \
+    CMD curl -f http://localhost:3000/api/v1/health || \
         node -e " \
         const http = require('http'); \
         const options = { \

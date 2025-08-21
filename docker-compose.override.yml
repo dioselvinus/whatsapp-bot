@@ -18,18 +18,8 @@ services:
     build:
       target: development  # Use development stage
     restart: unless-stopped
-    environment:
-      - NODE_ENV=development
-      - PORT=3000
-      - MONGODB_URI=mongodb://admin:dev_password@mongodb:27017/whatsapp_dev?authSource=admin
-      - LOG_LEVEL=debug
-      - DEBUG=whatsapp:*,app:*
-      - SESSION_TIMEOUT=600000
-      - MAX_SESSIONS=5
-      - WEBHOOK_SECRET=dev_webhook_secret
-      - JWT_SECRET=dev-jwt-secret-key-for-development-only
-      - API_KEY=dev-api-key
-      - ENCRYPTION_KEY=dev-32-char-encryption-key-safe!!
+    env_file:
+      - .env
     ports:
       - "3000:3000"  # Application port
       - "9229:9229"   # Debug port for Node.js inspection
