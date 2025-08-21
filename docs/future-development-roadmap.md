@@ -2,7 +2,146 @@
 
 This document contains all planned features, improvements, and implementation items that were identified during the production preparation phase. Items are organized by priority and development timeline.
 
-*Last Updated: July 21, 2025*
+*Last Updated: August 20, 2025*
+
+---
+
+## 🔁 Recent Refactor & Status (Aug 20, 2025)
+
+- Completed a large-scale refactor of the WhatsApp area to improve separation of concerns:
+  - Extracted SessionManager, MessageManager, MessageSender, ClientHandlers, RetryWorker, and a TemplateResolver.
+  - Controllers (sessions, messages) were simplified and mapping/pagination logic moved to helper modules.
+  - Mongoose models were split into per-model files and a DatabaseManager singleton was added.
+  - Repositories were adjusted to avoid fragile ReturnType<Mongoose> typings during the refactor.
+- Validation status:
+  - Repeated TypeScript checks were executed inside the development container; no blocking TypeScript errors were reported in the latest runs (only a Node inspector runtime warning remained).
+  - The full test suite has not been executed successfully in-container: `npm test` failed with `jest: command not found` in the runtime environment. Running the test suite requires installing devDependencies in the container (e.g. `docker-compose exec whatsapp-service npm ci`) and then running `npm test`.
+- Immediate next steps (high priority):
+  1. Run the full test suite inside the whatsapp-service container and fix any failing tests or runtime issues.
+  2. Tighten Mongoose typings in repositories and services where `any`/loosened types were used as a pragmatic stopgap.
+  3. Add unit tests for new modules (managers, handlers, template resolver) and integration tests for critical flows.
+  4. Prepare a PR with a clear changelog and CI updates (install devDependencies in CI, run lint/type-check/tests).
+
+> Notes: The refactor focused on keeping public APIs stable (WhatsAppService facade methods preserved) while improving internal maintainability. See source for new modules under `src/services/whatsapp/` and `src/controllers/helpers/`.
+
+---
+
+## 📌 Current Progress — Detailed (Aug 20, 2025)
+
+This section provides a concise, actionable snapshot of what changed during the refactor, current validation state, and immediate tasks for engineering.
+
+- Scope of refactor:
+  - Moved WhatsApp concerns into `src/services/whatsapp/` (added: `client-manager.ts`, `client-handlers.ts`, `session-manager.ts`, `message-sender.ts`, `message-manager.ts`, `retry-worker.ts`, `template-resolver.ts`).
+  - Controllers simplified; mapping/pagination helpers added under `src/controllers/helpers/`.
+  - Models split into per-model modules and a `DatabaseManager` under `src/models/`.
+  - Repository adjustments made to reduce fragile Mongoose ReturnType<> usages.
+
+- Validation & CI status:
+  - TypeScript checks were executed repeatedly in the development container; latest runs reported only a Node inspector runtime warning and no blocking type errors.
+  - The test suite has not been run successfully inside the container: `jest` is missing in the runtime environment and `npm test` exits with `jest: command not found`.
+  - `npm ci` has been executed in the container (devDependencies are available if the container environment installs them).
+
+- Known gaps / technical debt introduced intentionally during refactor:
+  - A small number of repository/service functions use pragmatic `any` or `Promise<any[]>` to avoid blocking on Mongoose typing mismatches. These should be tightened.
+  - Some service files (e.g., `message-status.service.ts`) are placeholders and need completion.
+
+- Recent fixes (Aug 20, 2025):
+  - Tightened message repository return types to use `LeanMessage` for lean query results and ensured `.lean().exec()` is used for stable plain objects (`src/repositories/message.repository.ts`).
+  - Updated message history mappers and history service to operate on `LeanMessage` and return `PrivateMessage` domain types (`src/services/messages/helpers/history-mapper.ts`, `src/services/messages/message-history.service.ts`).
+  - Typed retry and retry-worker flows to use `LeanMessage` in retry logic (`src/services/messages/message-retry.service.ts`, `src/services/whatsapp/retry-worker.ts`).
+  - Implemented `MessageStatusService` for status queries (`src/services/messages/message-status.service.ts`).
+  - Ran TypeScript type-check in the development container after changes; the run reported only a Node inspector runtime warning and no blocking TypeScript errors.
+
+- Immediate next actionable tasks (owner: engineering):
+  1. Ensure devDependencies are installed in CI/dev container and run the full test suite; fix failing tests and route config issues noted in unit tests.
+  2. Replace remaining pragmatic `any` usages in repositories and services with precise domain types; add unit tests for those paths.
+  3. Add unit tests for new modules (SessionManager, MessageManager, ClientHandlers, TemplateResolver) and integration tests for message send/retry flows.
+  4. Prepare PR with changelog, update CI to run: install devDependencies → lint → type-check → test, and include commands to install devDependencies in CI environment.
+
+- Helpful references (quick links in repo):
+  - WhatsApp services: `src/services/whatsapp/`
+  - Controller helpers: `src/controllers/helpers/`
+  - Repositories: `src/repositories/`
+  - Models: `src/models/`
+
+---
+
+## 🛠️ WhatsApp Refactor — Technical Summary
+
+This section documents the large-scale refactor performed to separate concerns in the WhatsApp area and provides guidance for reviewers and maintainers.
+
+Purpose
+- Improve maintainability by splitting responsibilities into small, focused modules.
+- Make components testable in isolation (managers, sender, handlers, retry worker).
+- Reduce file size and complexity in controllers and core services.
+
+What changed (high-level)
+- WhatsApp-specific logic moved to `src/services/whatsapp/` and split into:
+  - `client-manager.ts` — life-cycle and initialization of whatsapp-web.js clients
+  - `client-handlers.ts` — QR/auth/ready/disconnect event handling (emits webhook-style events)
+  - `session-manager.ts` — session lifecycle (create, initialize client, logout, destroy)
+  - `message-sender.ts` — preparing, persisting and sending messages (sensitivity redaction, template resolution)
+  - `message-manager.ts` — higher-level message operations (history, retry delegator)
+  - `retry-worker.ts` — background retry processing loop
+  - `template-resolver.ts` — centralized template rendering and variable substitution
+  - `index.ts` / `service.index.ts` — small factory / barrel files
+
+- Controllers were simplified and mapping / pagination moved to `src/controllers/helpers/`.
+- Models were split into per-model files under `src/models/` and a `DatabaseManager` singleton added for DB lifecycle.
+- Repositories were updated to return lean plain objects (use `.lean().exec()`) and use `LeanMessage` types to improve type-safety.
+
+Public surface preserved
+- The `WhatsAppService` façade (`src/services/whatsapp.service.ts`) kept its public methods to minimize required changes by callers:
+  - getInstance(), createSession(), initializeClientForSession(), sendMessage(), listSessions(), getSessionInfo(), logoutSession(), destroySession(), retryMessage(), shutdown()
+
+Migration notes (runtime)
+- The refactor does not change persisted data schema (Mongoose schemas unchanged), but moved logic that updates session status and QR codes into `ClientHandlers`.
+- Ensure any deployment scripts or monitoring that referenced old internal paths are updated to use the new modules if needed.
+
+Type & testing notes
+- Repositories now return `LeanMessage` from lean queries; callers were updated to accept LeanMessage.
+- A small set of functions temporarily used pragmatic types during early refactor; these were tightened in the recent changes but please review `src/repositories/` for remaining `any` uses.
+- Run full type-check and unit tests in the development container after pulling these changes:
+  1. docker-compose exec whatsapp-service npm ci
+  2. docker-compose exec whatsapp-service npm run -s type-check
+  3. docker-compose exec whatsapp-service npm test
+
+Testing checklist for reviewers
+- Unit tests for:
+  - `MessageSender` (send happy path, send failure path)
+  - `ClientHandlers` (QR, authenticated, ready, disconnected update DB/emit)
+  - `SessionManager` (create/init/logout/destroy flows)
+  - `TemplateResolver` (variable substitution, missing required vars)
+  - `MessageRetryService` (block retry categories, retry flow)
+- Integration tests for message send → db persisted → retry worker picks candidate
+- Confirm controllers return unchanged API shapes (responses, HTTP status codes)
+
+PR checklist before merge
+- [ ] CI passes: lint → type-check → unit tests
+- [ ] Add/adjust unit tests for new modules where missing
+- [ ] Update README or developer setup notes if environment steps changed (e.g., installing devDependencies in containers)
+- [ ] Add a short changelog entry describing the refactor and migration steps
+
+Owners & contact
+- Primary: Core Messaging Team
+- Secondary: Backend Platform Team
+
+---
+
+## ✅ Status Update — Code Tightening Completed (Aug 20, 2025)
+
+Short summary of code-only work that was completed as requested:
+
+- Replaced remaining pragmatic `any` usages in `src/services/**` and `src/repositories/**` with domain types (`LeanMessage`, `SessionDoc`, `PrivateMessage`) where applicable.
+- Updated callers to consume the tightened types and removed unsafe `.lean()`/`.exec()` casts where no longer necessary.
+- Implemented `MessageStatusService` and tightened message/session repository return types to use lean document shapes.
+- Updated `MessageManager`, `MessageHistoryService`, `MessageRetryService`, `RetryWorker`, and related mappers to use the domain lean types.
+- Ran TypeScript `tsc --noEmit` in the development container; no blocking type errors were reported (container inspector runtime warning only).
+
+Current focus (next immediate actions):
+1. Install devDependencies in container/CI and run the full test suite (`jest`) to surface runtime/test failures.
+2. Fix test route configuration issues and failing unit/integration tests.
+3. Prepare PR with changelog, CI updates, and the testing matrix.
 
 ---
 
