@@ -8,7 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 LOG_FILE="${PROJECT_DIR}/logs/health-check.log"
-HEALTH_API_URL="${HEALTH_API_URL:-http://localhost:3000/health}"
+HEALTH_API_URL="${HEALTH_API_URL:-http://localhost:3000/api/v1/health}"
 TIMEOUT="${HEALTH_CHECK_TIMEOUT:-30}"
 
 # Colors for output
