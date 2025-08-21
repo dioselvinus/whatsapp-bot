@@ -4,6 +4,8 @@ import { Logger } from '../../utils/logger';
 import { WebhookConfig, WebhookEvent } from '../../types';
 import { Session } from '../../models';
 import { getConfig } from '../../config';
+import https from 'https';
+import http from 'http';
 
 export interface WebhookDispatcherDeps {
   webhooks: WebhookConfig[];
@@ -125,6 +127,8 @@ export class WebhookDispatcher {
             targets.push({
               url: String(sess.webhookUrl),
               secret: sess.webhookSecret as string | undefined,
+              caPem: (sess as any).webhookCaPem as string | undefined,
+              sslSkipVerify: (sess as any).webhookSslSkipVerify as boolean | undefined,
               events: allowedEvents ? (allowedEvents as any) : [normalizedEventType as any],
               isActive: true,
               maxRetries: 3,
@@ -171,6 +175,8 @@ export class WebhookDispatcher {
                 targets.push({
                   url: String(reSess.webhookUrl),
                   secret: reSess.webhookSecret as string | undefined,
+                  caPem: (reSess as any).webhookCaPem as string | undefined,
+                  sslSkipVerify: (reSess as any).webhookSslSkipVerify as boolean | undefined,
                   events: allowedEvents2 ? (allowedEvents2 as any) : [normalizedEventType as any],
                   isActive: true,
                   maxRetries: 3,
@@ -204,18 +210,81 @@ export class WebhookDispatcher {
     let attempt = 0;
     let lastError: unknown = null;
 
+    // helper to perform POST using native http/https when custom agent is required
+    const doPost = async (urlStr: string, headers: Record<string, string>, data: string, agent?: http.Agent): Promise<{ ok: boolean; status: number; text: () => Promise<string> }> => {
+      const urlObj = new URL(urlStr);
+      const isHttps = urlObj.protocol === 'https:';
+
+      // If no custom agent needed, prefer fetch for simplicity
+      if (!agent) {
+        const res = await fetch(urlStr, { method: 'POST', headers, body: data });
+        return { ok: res.ok, status: res.status, text: async () => await res.text() };
+      }
+
+      return await new Promise((resolve, reject) => {
+        const opts: http.RequestOptions = {
+          protocol: urlObj.protocol,
+          hostname: urlObj.hostname,
+          port: urlObj.port || (isHttps ? 443 : 80),
+          path: urlObj.pathname + (urlObj.search || ''),
+          method: 'POST',
+          headers,
+          agent
+        };
+
+        const client = isHttps ? https : http;
+        const req = client.request(opts, (res: http.IncomingMessage) => {
+          const chunks: Uint8Array[] = [];
+          res.on('data', (chunk: Uint8Array) => chunks.push(chunk));
+          res.on('end', () => {
+            // concatenate Uint8Array chunks and decode using TextDecoder to avoid Node Buffer dependency
+            const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+            const out = new Uint8Array(totalLen);
+            let offset = 0;
+            for (const c of chunks) {
+              out.set(c, offset);
+              offset += c.length;
+            }
+            const text = new TextDecoder('utf-8').decode(out);
+            resolve({ ok: res.statusCode ? res.statusCode >= 200 && res.statusCode < 300 : false, status: res.statusCode || 0, text: async () => text });
+          });
+        });
+
+        req.on('error', (err: Error) => reject(err));
+        req.write(data);
+        req.end();
+      });
+    };
+
     while (attempt <= maxRetries) {
       try {
         this.logger.debug('Webhook POST attempt', { url: wh.url, event: event.type, attempt });
-        const res = await fetch(wh.url, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(signature ? { 'x-signature': signature } : {}),
-            'x-event-type': event.type
-          },
-          body
-        });
+
+        // Build headers
+        const headers: Record<string, string> = {
+          'content-type': 'application/json',
+          ...(signature ? { 'x-signature': signature } : {}),
+          'x-event-type': event.type
+        };
+
+        // Determine if we need a custom agent (per-webhook ssl settings)
+        let agent: http.Agent | undefined;
+        try {
+          const w = wh as any;
+          if (w.caPem || w.sslSkipVerify) {
+            // Provide CA as string (PEM) when available. Avoid Buffer to keep TS build simple.
+            agent = new https.Agent({
+              ca: w.caPem ? String(w.caPem) : undefined,
+              rejectUnauthorized: !Boolean(w.sslSkipVerify)
+            });
+          }
+        } catch (e) {
+          // ignore agent build errors and fall back to default fetch
+          this.logger.debug('Failed to build custom https.Agent for webhook, falling back to default', { url: wh.url, err: String(e) });
+          agent = undefined;
+        }
+
+        const res = await doPost(wh.url, headers, body, agent);
 
         if (res.ok) {
           this.logger.info('Webhook delivered', { url: wh.url, event: event.type, status: res.status, attempt });

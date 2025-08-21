@@ -269,9 +269,20 @@ export async function setSessionWebhookHandler(req: RequestWithCorrelation, res:
     // normalize secret: empty string => undefined
     const sanitizedSecret = body.webhookSecret && body.webhookSecret.trim() !== '' ? body.webhookSecret.trim() : undefined;
 
+    // build update document including optional TLS fields
+    const updateDoc: Record<string, unknown> = {
+      webhookUrl: body.webhookUrl,
+      webhookSecret: sanitizedSecret,
+      webhookEvents: body.webhookEvents || []
+    };
+
+    // include optional TLS fields if provided
+    if (typeof (body as any).webhookCaPem === 'string') updateDoc.webhookCaPem = (body as any).webhookCaPem.trim() === '' ? undefined : (body as any).webhookCaPem;
+    if (typeof (body as any).webhookSslSkipVerify === 'boolean') updateDoc.webhookSslSkipVerify = (body as any).webhookSslSkipVerify;
+
     await Session.findOneAndUpdate(
       { sessionId: id },
-      { webhookUrl: body.webhookUrl, webhookSecret: sanitizedSecret, webhookEvents: body.webhookEvents || [] },
+      updateDoc,
       { upsert: false }
     ).exec();
 
@@ -297,7 +308,7 @@ export async function updateSessionWebhookHandler(req: RequestWithCorrelation, r
       return;
     }
 
-    const body = value as { webhookUrl?: string; webhookSecret?: string; webhookEvents?: string[] };
+    const body = value as { webhookUrl?: string; webhookSecret?: string; webhookEvents?: string[]; webhookCaPem?: string; webhookSslSkipVerify?: boolean };
 
     if (!body || Object.keys(body).length === 0) {
       res.status(400).json({ success: false, error: 'Nothing to update', correlationId, timestamp: new Date() });
@@ -308,6 +319,8 @@ export async function updateSessionWebhookHandler(req: RequestWithCorrelation, r
     if (typeof body.webhookUrl === 'string') update.webhookUrl = body.webhookUrl;
     if (typeof body.webhookSecret === 'string') update.webhookSecret = body.webhookSecret.trim() === '' ? undefined : body.webhookSecret.trim();
     if (Array.isArray(body.webhookEvents)) update.webhookEvents = body.webhookEvents;
+    if (typeof body.webhookCaPem === 'string') update.webhookCaPem = body.webhookCaPem.trim() === '' ? undefined : body.webhookCaPem;
+    if (typeof body.webhookSslSkipVerify === 'boolean') update.webhookSslSkipVerify = body.webhookSslSkipVerify;
 
     // Remove undefined fields before update
     Object.keys(update).forEach(k => update[k] === undefined && delete update[k]);
@@ -329,7 +342,7 @@ export async function clearSessionWebhookHandler(req: RequestWithCorrelation, re
   try {
     const { id } = req.params as unknown as { id: string };
 
-    await Session.findOneAndUpdate({ sessionId: id }, { $unset: { webhookUrl: 1, webhookSecret: 1, webhookEvents: 1 } }).exec();
+    await Session.findOneAndUpdate({ sessionId: id }, { $unset: { webhookUrl: 1, webhookSecret: 1, webhookEvents: 1, webhookCaPem: 1, webhookSslSkipVerify: 1 } }).exec();
 
     logger.info('Session webhook cleared', { correlationId, sessionId: id });
 

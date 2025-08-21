@@ -354,6 +354,10 @@ export interface WebhookConfig {
   maxRetries: number;
   /** Retry delay in milliseconds */
   retryDelay: number;
+  /** Optional PEM formatted CA to trust for this webhook */
+  caPem?: string;
+  /** If true, skip TLS certificate verification for this webhook */
+  sslSkipVerify?: boolean;
 }
 
 /**

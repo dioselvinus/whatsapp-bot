@@ -69,6 +69,7 @@ const DEFAULT_CONFIG = {
     '--use-gl=swiftshader',          // Force software rendering via SwiftShader
     '--enable-features=UseOzonePlatform', // Good for modern headless
     '--ozone-platform=headless',        // Good for modern headless
+    '--window-size=1280,720'
   ],
   puppeteerHeadless: true,
   rateLimitHeaderName: 'x-client-id',

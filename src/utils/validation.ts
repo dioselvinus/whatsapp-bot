@@ -87,7 +87,17 @@ export const validationSchemas = {
       .messages({ 'string.max': 'webhookSecret must not exceed 512 characters' }),
     webhookEvents: Joi.array()
       .items(Joi.string().trim())
+      .optional(),
+    // Optional per-session TLS configuration for webhook endpoint
+    webhookCaPem: Joi.string()
+      .allow('', null)
+      .trim()
+      .max(20000)
       .optional()
+      .messages({ 'string.max': 'webhookCaPem is too large' }),
+    webhookSslSkipVerify: Joi.boolean()
+      .optional()
+      .messages({ 'boolean.base': 'webhookSslSkipVerify must be a boolean' })
   }),
 
   /**
@@ -107,7 +117,13 @@ export const validationSchemas = {
       .messages({ 'string.max': 'webhookSecret must not exceed 512 characters' }),
     webhookEvents: Joi.array()
       .items(Joi.string().trim())
-      .optional()
+      .optional(),
+    webhookCaPem: Joi.string()
+      .allow('', null)
+      .trim()
+      .max(20000)
+      .optional(),
+    webhookSslSkipVerify: Joi.boolean().optional()
   }),
 
   /**

@@ -23,6 +23,9 @@ export interface SessionDocument extends Document, Omit<SessionInfo, 'sessionId'
   webhookUrl?: string;
   webhookSecret?: string;
   webhookEvents?: string[];
+  // Optional per-session TLS configuration for webhook
+  webhookCaPem?: string;
+  webhookSslSkipVerify?: boolean;
 }
 
 const sessionSchema = new Schema<SessionDocument>({
@@ -37,6 +40,8 @@ const sessionSchema = new Schema<SessionDocument>({
   webhookUrl: { type: String, default: undefined },
   webhookSecret: { type: String, default: undefined },
   webhookEvents: { type: [String], default: undefined },
+  webhookCaPem: { type: String, default: undefined },
+  webhookSslSkipVerify: { type: Boolean, default: undefined },
   createdAt: { type: Date, default: Date.now },
   lastActivity: { type: Date, default: Date.now }
 }, { timestamps: true, versionKey: false });
