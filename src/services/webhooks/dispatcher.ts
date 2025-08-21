@@ -101,20 +101,31 @@ export class WebhookDispatcher {
       // Detailed dispatch start log
       this.logger.info('Dispatching webhook event', { type: event.type, sessionId: event.sessionId, timestamp: new Date().toISOString() });
 
+      // Normalize incoming event type (allow callers to emit dotted or colon forms)
+      const normalizedEventType = event.type.includes('.') ? event.type.replace(/\./g, ':') : event.type;
+
       // Try to use per-session webhook configuration when available
       const sessionId = event.sessionId;
       let targets: WebhookConfig[] = [];
 
       if (sessionId) {
         const sess = await Session.findOne({ sessionId }).lean().exec();
+        this.logger.debug('Loaded session for webhook resolution', { sessionId, session: sess });
+        // Also log explicit webhook fields so operators can quickly see what will be used
+        try {
+          this.logger.info('Session webhook configuration resolved', { sessionId, webhookUrl: sess?.webhookUrl, webhookEvents: sess?.webhookEvents });
+        } catch (err) {
+          this.logger.debug('Failed to log session webhook fields', { sessionId, error: String(err) });
+        }
         if (sess && sess.webhookUrl) {
           const sessEvents: string[] | undefined = Array.isArray(sess.webhookEvents) ? sess.webhookEvents as string[] : undefined;
           const allowedEvents = this.normalizeEventNames(sessEvents) || undefined;
-          if (!allowedEvents || allowedEvents.length === 0 || (allowedEvents && allowedEvents.includes(event.type))) {
+          // Match against normalized event type to handle dotted/colon aliases uniformly
+          if (!allowedEvents || allowedEvents.length === 0 || (allowedEvents && allowedEvents.includes(normalizedEventType))) {
             targets.push({
               url: String(sess.webhookUrl),
               secret: sess.webhookSecret as string | undefined,
-              events: allowedEvents ? (allowedEvents as any) : [event.type],
+              events: allowedEvents ? (allowedEvents as any) : [normalizedEventType as any],
               isActive: true,
               maxRetries: 3,
               retryDelay: 1000
@@ -126,18 +137,54 @@ export class WebhookDispatcher {
       // If no per-session webhook found, fallback to configured global webhooks
       if (!targets.length) {
         const global = this.webhooks && this.webhooks.length ? this.webhooks : (getConfig().webhooks || []);
-        targets = global.filter(w => w.isActive && (w.events || []).includes(event.type));
+        // Normalize global webhook event names so config can use dotted aliases like "session.status"
+        const normalizedGlobal = (global || []).map(w => {
+          const allowed = this.normalizeEventNames(w.events) || (Array.isArray(w.events) ? w.events : []);
+          return { ...w, events: allowed } as WebhookConfig;
+        });
+        // Filter using the normalized event type
+        // cast normalizedEventType to any to satisfy strongly-typed event enums in config
+        targets = normalizedGlobal.filter(w => w.isActive && (w.events || []).includes(normalizedEventType as any));
       }
 
       // Log resolved targets for debugging
       try {
         const targetUrls = targets.map(t => t.url).slice(0, 10); // avoid huge lists
-        this.logger.info('Resolved webhook targets', { eventType: event.type, targetCount: targets.length, targets: targetUrls });
+        this.logger.info('Resolved webhook targets', { eventType: event.type, normalizedEventType, targetCount: targets.length, targets: targetUrls });
       } catch (logErr) {
         this.logger.warn('Failed to log webhook targets', { error: String(logErr) });
       }
 
-      if (!targets.length) return;
+      // If no targets found, try a single short re-check of the session webhook configuration
+      if (!targets.length) {
+        if (sessionId) {
+          this.logger.debug('No webhook targets resolved, re-checking session webhook after brief delay', { sessionId, eventType: event.type });
+          // small debounce to allow concurrent request that saved webhook config to complete
+          await new Promise(r => setTimeout(r, 120));
+          try {
+            const reSess = await Session.findOne({ sessionId }).lean().exec();
+            this.logger.debug('Re-loaded session for webhook re-check', { sessionId, session: reSess });
+            if (reSess && reSess.webhookUrl) {
+              const sessEvents2: string[] | undefined = Array.isArray(reSess.webhookEvents) ? reSess.webhookEvents as string[] : undefined;
+              const allowedEvents2 = this.normalizeEventNames(sessEvents2) || undefined;
+              if (!allowedEvents2 || allowedEvents2.length === 0 || (allowedEvents2 && allowedEvents2.includes(normalizedEventType))) {
+                targets.push({
+                  url: String(reSess.webhookUrl),
+                  secret: reSess.webhookSecret as string | undefined,
+                  events: allowedEvents2 ? (allowedEvents2 as any) : [normalizedEventType as any],
+                  isActive: true,
+                  maxRetries: 3,
+                  retryDelay: 1000
+                } as WebhookConfig);
+                this.logger.info('Session webhook discovered on requery', { sessionId, webhookUrl: reSess.webhookUrl });
+              }
+            }
+          } catch (err) {
+            this.logger.warn('Session webhook re-check failed', { sessionId, error: String(err) });
+          }
+        }
+        if (!targets.length) return;
+      }
 
       for (const wh of targets) {
         // fire-and-forget but with internal retry

@@ -37,13 +37,12 @@ export async function createSessionHandler(req: RequestWithCorrelation, res: Res
 
     const result = await lifecycleService.create(sessionData.sessionId, sessionData.metadata);
 
-    await whatsappService.initializeClientForSession(result.sessionId);
-
-    // If webhook fields were provided and validated, persist them on the session
+    // If webhook fields were provided and validated, persist them on the session BEFORE initializing the client
     if (webhookValue && Object.keys(webhookValue).length > 0) {
       const sanitizedSecret = typeof webhookValue.webhookSecret === 'string' && webhookValue.webhookSecret.trim() !== '' ? webhookValue.webhookSecret.trim() : undefined;
       await Session.findOneAndUpdate({ sessionId: result.sessionId }, { webhookUrl: webhookValue.webhookUrl, webhookSecret: sanitizedSecret, webhookEvents: webhookValue.webhookEvents || [] }).exec();
     }
+    await whatsappService.initializeClientForSession(result.sessionId);
 
     logger.info('Session created successfully', {
       correlationId,

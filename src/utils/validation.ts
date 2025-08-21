@@ -57,6 +57,14 @@ export const validationSchemas = {
     webhookUrl: Joi.string()
       .uri()
       .optional(),
+    webhookSecret: Joi.string()
+      .allow('', null)
+      .trim()
+      .max(512)
+      .optional(),
+    webhookEvents: Joi.array()
+      .items(Joi.string().trim())
+      .optional(),
     metadata: Joi.object()
       .unknown(true)
       .optional()

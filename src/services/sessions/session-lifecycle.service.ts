@@ -2,6 +2,7 @@ import { createSessionDoc, findSessionBySessionId, countActiveSessions } from '.
 import { SessionStatus, SessionInfo } from '../../types';
 import { SessionDoc } from '../../types/messages';
 import { v4 as uuidv4 } from 'uuid';
+import { getConfig } from '../../config';
 
 export interface SessionLifecycleDeps {
   maxSessions: number;
@@ -21,14 +22,36 @@ export class SessionLifecycleService {
     const activeCount = await countActiveSessions();
     if (activeCount >= this.maxSessions) throw new Error(`Maximum session limit (${this.maxSessions}) reached`);
 
-    const doc = createSessionDoc({
+    // Build payload and optionally inherit global webhook config when per-session values not provided
+    const cfg = getConfig();
+    const globalWebhook = Array.isArray(cfg.webhooks) && cfg.webhooks.length ? cfg.webhooks[0] : undefined;
+
+    const payload: Record<string, unknown> = {
       sessionId: id,
       status: SessionStatus.INITIALIZING,
       isActive: false,
       metadata: metadata || {},
       createdAt: new Date(),
       lastActivity: new Date()
-    });
+    };
+
+    // prefer explicit webhook fields from metadata
+    const metaUrl = metadata && (metadata as any).webhookUrl;
+    const metaSecret = metadata && (metadata as any).webhookSecret;
+    const metaEvents = metadata && (metadata as any).webhookEvents;
+
+    if (metaUrl) payload.webhookUrl = String(metaUrl);
+    if (metaSecret) payload.webhookSecret = String(metaSecret);
+    if (Array.isArray(metaEvents)) payload.webhookEvents = (metaEvents as unknown as string[]);
+
+    // fallback to first global webhook if none provided
+    if (!payload.webhookUrl && globalWebhook) {
+      payload.webhookUrl = globalWebhook.url;
+      if (globalWebhook.secret) payload.webhookSecret = String(globalWebhook.secret);
+      if (Array.isArray(globalWebhook.events)) payload.webhookEvents = globalWebhook.events.map(e => String(e));
+    }
+
+    const doc = createSessionDoc(payload);
     await doc.save();
     return {
       sessionId: id,

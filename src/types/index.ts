@@ -151,6 +151,10 @@ export interface SessionInfo {
   isActive: boolean;
   /** Additional metadata */
   metadata?: Record<string, unknown>;
+  /** Optional per-session webhook configuration (URL) */
+  webhookUrl?: string;
+  /** Optional per-session webhook events */
+  webhookEvents?: string[];
 }
 
 /**
