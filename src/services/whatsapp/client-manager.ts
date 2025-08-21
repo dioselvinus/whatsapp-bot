@@ -1,0 +1,111 @@
+import { Client, LocalAuth, RemoteAuth } from 'whatsapp-web.js';
+import { MongoStore } from 'wwebjs-mongo';
+import { Session } from '../../models';
+import { SessionStatus } from '../../types';
+import { SessionDoc } from '../../types/messages';
+import { Logger } from '../../utils/logger';
+import { getConfig } from '../../config';
+import { ClientHandlers } from './client-handlers';
+import { EventEmitter } from 'events';
+import mongoose from 'mongoose';
+
+export interface ClientManagerDeps {
+  logger: Logger;
+  mongoStore: typeof MongoStore | null;
+  emitter: EventEmitter;
+}
+
+export class ClientManager {
+  private logger: Logger;
+  private mongoStore: typeof MongoStore | null;
+  private emitter: EventEmitter;
+  private config = getConfig();
+  private clients: Map<string, Client> = new Map();
+  private handlers: ClientHandlers;
+
+  constructor(deps: ClientManagerDeps) {
+    this.logger = deps.logger;
+    this.mongoStore = deps.mongoStore;
+    this.emitter = deps.emitter;
+    this.handlers = new ClientHandlers({ logger: this.logger, emitter: this.emitter, clients: this.clients });
+  }
+
+  getClient(sessionId: string): Client | undefined {
+    return this.clients.get(sessionId);
+  }
+
+  getAllClients(): Map<string, Client> {
+    return this.clients;
+  }
+
+  async createAndInitClient(sessionId: string): Promise<Client> {
+    const client = new Client({
+      authStrategy: this.mongoStore ?
+        new RemoteAuth({
+          store: this.mongoStore,
+          clientId: sessionId,
+          dataPath: './.wwebjs_auth',
+          backupSyncIntervalMs: 300000
+        }) :
+        new LocalAuth({
+          clientId: sessionId,
+          dataPath: './.wwebjs_auth'
+        }),
+      puppeteer: {
+        headless: this.config.puppeteer.headless,
+        args: this.config.puppeteer.args
+      }
+    });
+
+    this.setupHandlers(client, sessionId);
+    this.clients.set(sessionId, client);
+    await client.initialize();
+    return client;
+  }
+
+  private setupHandlers(client: Client, sessionId: string): void {
+    client.on('qr', async (qr: string) => { this.handlers.handleQrEvent(sessionId, qr); });
+    client.on('authenticated', async () => { this.handlers.handleAuthenticated(sessionId); });
+    client.on('ready', async () => { this.handlers.handleReady(sessionId); });
+    client.on('disconnected', async (reason: string) => { this.handlers.handleDisconnected(sessionId, reason); });
+  }
+
+  async restoreActiveSessions(): Promise<void> {
+    // Ensure mongoose is connected before running any queries to avoid
+    // "buffering timed out" errors when the connection is still being
+    // established or has transiently dropped.
+    const maxWaitMs = 20000; // total time to wait for connection
+    const intervalMs = 500; // poll interval
+    const start = Date.now();
+    while (mongoose.connection.readyState !== 1 && Date.now() - start < maxWaitMs) {
+      this.logger.info('Waiting for mongoose connection before restoring sessions', { readyState: mongoose.connection.readyState });
+      // small sleep
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+
+    if (mongoose.connection.readyState !== 1) {
+      this.logger.warn('Mongoose not connected after wait; skipping restoreActiveSessions', { readyState: mongoose.connection.readyState });
+      return;
+    }
+
+    const active = await Session.find({ isActive: true, status: { $in: [SessionStatus.READY, SessionStatus.AUTHENTICATED] } }).exec();
+    for (const s of active) {
+      try { await this.createAndInitClient((s as SessionDoc).sessionId); } catch (e) { this.logger.error('Restore failed', e); }
+    }
+  }
+
+  async logout(sessionId: string): Promise<void> {
+    const client = this.clients.get(sessionId);
+    if (client) {
+      try { await client.logout(); await client.destroy(); } catch (e) { this.logger.error('Logout error', e); }
+      this.clients.delete(sessionId);
+    }
+    await Session.findOneAndUpdate({ sessionId }, { status: SessionStatus.DISCONNECTED, lastActivity: new Date(), isActive: false });
+  }
+
+  async destroy(sessionId: string): Promise<void> {
+    await this.logout(sessionId);
+    await Session.findOneAndDelete({ sessionId });
+  }
+}

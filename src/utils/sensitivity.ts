@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+import { createHash } from 'crypto';
 import { getConfig } from '../config';
 import { ProtectedFragment } from '../types';
 
@@ -29,7 +29,7 @@ const hashValue = (value: string): string => {
     const salt = bcrypt.genSaltSync(cfg.sensitivity.bcryptRounds);
     return bcrypt.hashSync(value, salt);
   }
-  const h = crypto.createHash('sha256');
+  const h = createHash('sha256');
   h.update(value + '::' + process.env.WEBHOOK_SECRET);
   return 'sha256$' + h.digest('hex');
 };

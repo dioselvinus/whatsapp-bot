@@ -63,6 +63,46 @@ export const validationSchemas = {
   }),
 
   /**
+   * Schema for setting or replacing a session webhook configuration
+   */
+  sessionWebhook: Joi.object({
+    webhookUrl: Joi.string()
+      .uri({ scheme: ['http', 'https'] })
+      .trim()
+      .required()
+      .messages({ 'string.uri': 'webhookUrl must be a valid http(s) URL', 'any.required': 'webhookUrl is required' }),
+    webhookSecret: Joi.string()
+      .allow('', null)
+      .trim()
+      .max(512)
+      .optional()
+      .messages({ 'string.max': 'webhookSecret must not exceed 512 characters' }),
+    webhookEvents: Joi.array()
+      .items(Joi.string().trim())
+      .optional()
+  }),
+
+  /**
+   * Schema for patching (partial) session webhook configuration
+   */
+  updateSessionWebhook: Joi.object({
+    webhookUrl: Joi.string()
+      .uri({ scheme: ['http', 'https'] })
+      .trim()
+      .optional()
+      .messages({ 'string.uri': 'webhookUrl must be a valid http(s) URL' }),
+    webhookSecret: Joi.string()
+      .allow('', null)
+      .trim()
+      .max(512)
+      .optional()
+      .messages({ 'string.max': 'webhookSecret must not exceed 512 characters' }),
+    webhookEvents: Joi.array()
+      .items(Joi.string().trim())
+      .optional()
+  }),
+
+  /**
    * Schema for getting message history
    */
   getMessageHistory: Joi.object({
@@ -274,6 +314,8 @@ export const validateGetMessageHistory = validate(validationSchemas.getMessageHi
 export const validateCreateTemplate = validate(validationSchemas.createTemplate, 'body');
 export const validateUpdateTemplate = validate(validationSchemas.updateTemplate, 'body');
 export const validatePagination = validate(validationSchemas.pagination, 'query');
+export const validateSessionWebhook = validate(validationSchemas.sessionWebhook, 'body');
+export const validateUpdateSessionWebhook = validate(validationSchemas.updateSessionWebhook, 'body');
 
 // UUID parameter validation - simplified for path parameters
 export const validateUuidParam = (req: Request, res: Response, next: NextFunction): void => {

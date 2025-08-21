@@ -86,4 +86,33 @@ router.get('/:id/qr', wrapHandler(sessionController.getSessionQR));
  */
 router.post('/:id/restart', wrapHandler(sessionController.restartSession));
 
+/**
+ * @route   PUT /api/v1/sessions/:id/webhook
+ * @desc    Set or update webhook for a session
+ * @access  Private
+ * @param   {string} id - Session ID
+ * @param   {WebhookConfig} body - Webhook configuration
+ * @returns {WebhookConfig} Updated webhook configuration
+ */
+router.put('/:id/webhook', wrapHandler(sessionController.setSessionWebhook));
+
+/**
+ * @route   PATCH /api/v1/sessions/:id/webhook
+ * @desc    Patch specific webhook fields for a session
+ * @access  Private
+ * @param   {string} id - Session ID
+ * @param   {Partial<WebhookConfig>} body - Partial webhook configuration
+ * @returns {WebhookConfig} Updated webhook configuration
+ */
+router.patch('/:id/webhook', wrapHandler(sessionController.updateSessionWebhook));
+
+/**
+ * @route   DELETE /api/v1/sessions/:id/webhook
+ * @desc    Remove session webhook configuration
+ * @access  Private
+ * @param   {string} id - Session ID
+ * @returns {void}
+ */
+router.delete('/:id/webhook', wrapHandler(sessionController.clearSessionWebhook));
+
 export { router as sessionRoutes };

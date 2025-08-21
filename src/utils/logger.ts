@@ -6,8 +6,7 @@
  */
 
 import winston from 'winston';
-import { Request, Response, NextFunction } from 'express';
-import { RequestWithCorrelation } from '../types';
+// Express types removed to avoid unused import diagnostics in this file
 import { isDevelopment } from '../config/index';
 
 /**
@@ -237,40 +236,5 @@ export class Logger {
 }
 
 /**
- * Express middleware for request logging
+ * requestLogger extracted to src/utils/request-logger.ts to keep Logger class focused
  */
-export const requestLogger = (req: Request, res: Response, next: NextFunction): void => {
-  const logger = Logger.getInstance();
-  const headerCorrelationId = req.headers['x-correlation-id'];
-  const correlationId = (Array.isArray(headerCorrelationId) ? headerCorrelationId[0] : headerCorrelationId) || Logger.createCorrelationId();
-  
-  // Set correlation ID in request for downstream use
-  (req as RequestWithCorrelation).correlationId = correlationId;
-  
-  // Add correlation ID to response headers
-  res.setHeader('X-Correlation-ID', correlationId);
-
-  const startTime = Date.now();
-  
-  logger.http('HTTP Request', {
-    correlationId,
-    method: req.method,
-    url: req.url,
-    userAgent: req.get('User-Agent'),
-    ip: req.ip
-  });
-
-  // Log response when finished
-  res.on('finish', () => {
-    const duration = Date.now() - startTime;
-    logger.http('HTTP Response', {
-      correlationId,
-      method: req.method,
-      url: req.url,
-      statusCode: res.statusCode,
-      duration
-    });
-  });
-
-  next();
-};

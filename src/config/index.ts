@@ -71,7 +71,7 @@ const DEFAULT_CONFIG = {
     '--ozone-platform=headless',        // Good for modern headless
   ],
   puppeteerHeadless: true,
-  rateLimitHeaderName: 'x-api-key',
+  rateLimitHeaderName: 'x-client-id',
   rateLimitKeyStrategy: 'ip',
   rateLimitMax: 100,
   rateLimitSessionField: 'sessionId',
