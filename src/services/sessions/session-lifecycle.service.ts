@@ -4,6 +4,14 @@ import { SessionDoc } from '../../types/messages';
 import { v4 as uuidv4 } from 'uuid';
 import { getConfig } from '../../config';
 
+// New error class used to indicate create-time conflicts
+export class SessionConflictError extends Error {
+  constructor(sessionId?: string) {
+    super(sessionId ? `Session with ID ${sessionId} already exists` : 'Session already exists');
+    this.name = 'SessionConflictError';
+  }
+}
+
 export interface SessionLifecycleDeps {
   maxSessions: number;
 }
@@ -18,7 +26,8 @@ export class SessionLifecycleService {
   async create(sessionId?: string, metadata?: Record<string, unknown>): Promise<{ sessionId: string; status: SessionStatus; createdAt: Date; lastActivity: Date; isActive: boolean; metadata?: Record<string, unknown> }> {
     const id = sessionId || uuidv4();
     const existing = await findSessionBySessionId(id);
-    if (existing) throw new Error(`Session with ID ${id} already exists`);
+    // Throw a typed error so callers can return HTTP 409
+    if (existing) throw new SessionConflictError(id);
     const activeCount = await countActiveSessions();
     if (activeCount >= this.maxSessions) throw new Error(`Maximum session limit (${this.maxSessions}) reached`);
 

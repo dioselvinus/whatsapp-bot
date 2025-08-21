@@ -4,7 +4,7 @@ import { SessionDoc } from '../../types/messages';
 import { WhatsAppService } from '../../services/whatsapp.service';
 import { Logger } from '../../utils/logger';
 import { CreateSessionRequestDto, SessionInfoResponseDto } from '../../dto';
-import { SessionLifecycleService } from '../../services/sessions/session-lifecycle.service';
+import { SessionLifecycleService, SessionConflictError } from '../../services/sessions/session-lifecycle.service';
 import { getConfig } from '../../config';
 import { mapSessionInfoToDto, handleControllerError } from '../helpers/session-mapper';
 import { SessionStatsResult } from '../../services/sessions/session-stats.service';
@@ -35,7 +35,22 @@ export async function createSessionHandler(req: RequestWithCorrelation, res: Res
 
     const sessionData: CreateSessionRequestDto = body as CreateSessionRequestDto;
 
-    const result = await lifecycleService.create(sessionData.sessionId, sessionData.metadata);
+    let result;
+    try {
+      result = await lifecycleService.create(sessionData.sessionId, sessionData.metadata);
+    } catch (err) {
+      if (err instanceof SessionConflictError) {
+        const response: ApiResponse<null> = {
+          success: false,
+          error: err.message,
+          correlationId,
+          timestamp: new Date()
+        };
+        res.status(409).json(response);
+        return;
+      }
+      throw err; // rethrow unknown errors to be handled by outer catch
+    }
 
     // If webhook fields were provided and validated, persist them on the session BEFORE initializing the client
     if (webhookValue && Object.keys(webhookValue).length > 0) {
