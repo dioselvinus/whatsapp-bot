@@ -5,29 +5,17 @@
  * Sets up the Express server, database connections, middleware, and routing.
  */
 
-console.log('=== Starting WhatsApp Service ===');
-
 import express, { Application, Request, Response } from 'express';
-console.log('=== Express imported ===');
 import { getConfig } from './config/index';
-console.log('=== Config imported ===');
 import { DatabaseManager } from './models/index';
-console.log('=== DatabaseManager imported ===');
 import { Logger } from './utils/logger';
-console.log('=== Logger imported ===');
 // import { WhatsAppService } from './services/whatsapp.service';
-console.log('=== WhatsAppService import skipped ===');
 // Try importing the full routes now that auth middleware is fixed
 import apiRoutes from './app/routes';
-console.log('=== API Routes imported ===');
 import { RequestWithCorrelation } from './types';
-console.log('=== Types imported ===');
 import { initializeMiddleware } from './app/middleware';
-console.log('=== Middleware imported ===');
 
-console.log('=== All imports loaded ===');
-
-console.log('=== About to create App instance ===');
+const rootLogger = Logger.getInstance();
 
 /**
  * Application class
@@ -44,13 +32,11 @@ class App {
   private whatsappService?: any;
 
   constructor() {
-    console.log('=== App constructor called ===');
     this.app = express();
     // Centralized middleware initialization (security, cors, rate-limiting, parsers, logging)
     initializeMiddleware(this.app, this.config, this.logger);
     this.initializeRoutes();
     this.initializeErrorHandling();
-    console.log('=== App constructor completed ===');
   }
 
   /**
@@ -126,13 +112,10 @@ class App {
    * Start the application
    */
   public async start(): Promise<void> {
-    console.log('=== App.start() called ===');
-
     // Idempotence guard: if server is already running, don't start another listener
     try {
       if (this.server && (this.server as any).listening) {
         this.logger.info('App.start() called but server is already listening; skipping start');
-        console.log('=== App.start(): server already listening - skipping ===');
         return;
       }
     } catch (err) {
@@ -143,16 +126,14 @@ class App {
     try {
       // Connect to database
       this.logger.info('Connecting to database...');
-      console.log('=== About to check mongoUri ===');
+
       if (!this.config.mongoUri) {
         throw new Error('MongoDB URI is not configured');
       }
 
-      console.log('=== About to call DatabaseManager.connect ===', { mongoUri: this.config.mongoUri });
       this.logger.info('Calling DatabaseManager.connect', { mongoUri: this.config.mongoUri });
       await this.dbManager.connect(this.config.mongoUri);
       this.logger.info('DatabaseManager.connect resolved');
-      console.log('=== DatabaseManager.connect completed ===');
 
       // Ensure DatabaseManager reports connected state before initializing services
       const maxWait = 10000; // ms
@@ -160,12 +141,9 @@ class App {
       const start = Date.now();
       while (!this.dbManager.isDbConnected() && Date.now() - start < maxWait) {
         this.logger.info('Waiting for DatabaseManager.isDbConnected', { elapsedMs: Date.now() - start, readyState: this.dbManager.getConnectionStatus() });
-        console.log('=== Waiting for DB connected state ===', { elapsedMs: Date.now() - start, readyState: this.dbManager.getConnectionStatus() });
         // eslint-disable-next-line no-await-in-loop
         await new Promise((resolve) => setTimeout(resolve, interval));
       }
-
-      console.log('=== After wait loop, isDbConnected:', this.dbManager.isDbConnected(), 'readyState:', this.dbManager.getConnectionStatus());
 
       if (!this.dbManager.isDbConnected()) {
         this.logger.warn('Database did not reach connected state in time; aborting startup', { readyState: this.dbManager.getConnectionStatus() });
@@ -175,33 +153,26 @@ class App {
       // Now that DB is confirmed connected, initialize/start the WhatsApp service
       // which depends on a live mongoose connection during initialization.
       this.logger.info('Database confirmed connected - initializing WhatsAppService');
-      console.log('=== About to dynamic import WhatsAppService ===');
       // Dynamic import to avoid import-time initialization
       const { WhatsAppService } = await import('./services/whatsapp.service');
-      console.log('=== WhatsAppService module imported ===');
       this.whatsappService = WhatsAppService.getInstance();
-      console.log('=== WhatsAppService.getInstance() returned ===');
 
       this.logger.info('Database connected successfully');
 
       // Start HTTP server
-      console.log('=== About to call app.listen on port', this.config.port, '===');
       const server = this.app.listen(this.config.port, () => {
         this.logger.info(`Server running on port ${this.config.port}`, {
           environment: this.config.environment,
           port: this.config.port
         });
-        console.log('=== Server.listen callback executed ===');
       });
 
       // Store server reference for graceful shutdown
       this.server = server;
 
       this.logger.info('WhatsApp Private Messaging Service started successfully');
-      console.log('=== App.start() completed successfully ===');
     } catch (error) {
       this.logger.error('Failed to start application:', error);
-      console.error('=== App.start() error ===', error);
       process.exit(1);
     }
   }
@@ -241,11 +212,9 @@ class App {
 }
 
 // Start the application
-console.log('=== About to create App instance ===');
 const app = new App();
-console.log('=== App instance created, calling start() ===');
 app.start().catch((error) => {
-  console.error('Failed to start application:', error);
+  rootLogger.error('Failed to start application (top-level):', error);
   process.exit(1);
 });
 

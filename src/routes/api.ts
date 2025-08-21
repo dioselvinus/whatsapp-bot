@@ -9,6 +9,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { messageRoutes } from './messages';
 import { sessionRoutes } from './sessions';
+import debugWebhookRoutes from './debug-webhook';
 
 const router = Router();
 
@@ -21,6 +22,9 @@ router.get('/', (_req: Request, res: Response) => {
 router.get('/health', (_req: Request, res: Response) => {
   res.status(200).json({ success: true, data: { service: 'WhatsApp Private Messaging Service', version: '1.0.0', status: 'healthy', timestamp: new Date().toISOString() } });
 });
+
+// Local debug webhook (public) to assist development and CI troubleshooting
+router.use('/debug-webhook', debugWebhookRoutes);
 
 // Runtime wrapper to load API key middleware on-demand to avoid import-time side-effects
 let _cachedRequireApiKey: ((req: Request, res: Response, next: NextFunction) => Promise<void>) | null = null;
