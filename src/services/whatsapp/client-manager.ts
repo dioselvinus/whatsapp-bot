@@ -63,15 +63,21 @@ export class ClientManager {
         dataPath: authDir
       });
 
+    // Build puppeteer options. RemoteAuth is incompatible with a user-supplied
+    // userDataDir, so only set userDataDir when we're using LocalAuth.
+    const puppeteerOptions: any = {
+      headless: this.config.puppeteer.headless,
+      args: this.config.puppeteer.args
+    };
+    if (!this.mongoStore) {
+      // Only set userDataDir for LocalAuth. RemoteAuth manages browser
+      // profiles itself and will throw if userDataDir is provided.
+      puppeteerOptions.userDataDir = cacheDir;
+    }
+
     const client = new Client({
       authStrategy,
-      puppeteer: {
-        headless: this.config.puppeteer.headless,
-        args: this.config.puppeteer.args,
-        // Ensure puppeteer uses the mounted cache directory for browser
-        // profile and temporary artifacts.
-        userDataDir: cacheDir
-      }
+      puppeteer: puppeteerOptions
     });
 
     this.setupHandlers(client, sessionId);
