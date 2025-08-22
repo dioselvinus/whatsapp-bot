@@ -35,6 +35,9 @@ services:
     # This avoids requiring manual host chown and helps RemoteAuth persist state.
     # We keep this lightweight so no image rebuild is necessary.
     shm_size: 512m
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
     environment:
       - PUPPETEER_ARGS=--no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage,--disable-gpu,--window-size=1280,720
     command: ["sh", "-c", "chown -R 1001:1001 /app/.wwebjs_auth /app/.wwebjs_cache /app/logs || true; npm run dev"]
