@@ -157,7 +157,37 @@ export class ClientManager {
     puppeteerOptions.args = Array.from(new Set([...(puppeteerOptions.args || []), ...filteredEnvArgs, ...safeArgs]));
 
     // Ensure puppeteer uses the Chromium binary available inside the container
-    puppeteerOptions.executablePath = process.env.CHROME_BIN || puppeteerOptions.executablePath || '/usr/bin/chromium';
+    // Resolve executable path from environment or common locations. Avoid
+    // symlink loops by attempting to realpath candidates and falling back
+    // to the first reachable path. This prevents spawn ELOOP caused by
+    // accidental circular symlinks inside the image.
+    const candidates = [] as string[];
+    if (process.env.CHROME_BIN) candidates.push(String(process.env.CHROME_BIN));
+    candidates.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/chromium-browser-stable', '/snap/bin/chromium');
+    let resolvedExe: string | undefined;
+    for (const c of candidates) {
+      if (!c) continue;
+      try {
+        if (fs.existsSync(c)) {
+          try {
+            resolvedExe = fs.realpathSync(c);
+          } catch (e) {
+            // realpathSync may fail (ELOOP); fall back to the candidate path
+            resolvedExe = c;
+          }
+          if (resolvedExe) break;
+        }
+      } catch (_e) {
+        // ignore and try next
+      }
+    }
+    puppeteerOptions.executablePath = resolvedExe || (process.env.CHROME_BIN as string) || puppeteerOptions.executablePath || '/usr/bin/chromium';
+
+    // Remove stray numeric-only tokens that may have been produced by poor
+    // argument splitting (e.g. splitting "--window-size=1280,720" into
+    // "--window-size=1280","720"). These numeric tokens are invalid as
+    // standalone Chromium args and can cause unexpected behaviour.
+    puppeteerOptions.args = (puppeteerOptions.args || []).filter((a: string) => !/^\d+$/.test(String(a)));
 
     // Log the final puppeteer options for diagnostics
     this.logger.info('Puppeteer options for session init', { puppeteerOptions: { executablePath: puppeteerOptions.executablePath, args: puppeteerOptions.args } });
