@@ -41,8 +41,11 @@ RUN addgroup -g 1001 -S nodejs && \
 
 WORKDIR /app
 
-# Ensure both chromium and chromium-browser paths exist for consumers of different env names
-RUN ln -sf /usr/bin/chromium /usr/bin/chromium-browser || true
+# Ensure a consistent chromium executable path exists. Some base images provide
+# /usr/bin/chromium-browser, others /usr/bin/chromium. Create a symlink from
+# one to the other, but only if the target doesn't already exist, to avoid
+# creating a circular symlink (which causes spawn ELOOP).
+RUN if [ ! -L /usr/bin/chromium-browser ]; then ln -sf /usr/bin/chromium /usr/bin/chromium-browser; fi
 
 # ============================================================================
 # Dependencies Stage - Install and cache dependencies
