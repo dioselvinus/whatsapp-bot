@@ -67,13 +67,30 @@ export class ClientManager {
     // userDataDir, so only set userDataDir when we're using LocalAuth.
     const puppeteerOptions: any = {
       headless: this.config.puppeteer.headless,
-      args: this.config.puppeteer.args
+      args: Array.isArray(this.config.puppeteer.args) ? [...this.config.puppeteer.args] : (this.config.puppeteer.args ? [this.config.puppeteer.args] : [])
     };
     if (!this.mongoStore) {
       // Only set userDataDir for LocalAuth. RemoteAuth manages browser
       // profiles itself and will throw if userDataDir is provided.
       puppeteerOptions.userDataDir = cacheDir;
     }
+
+    // Merge PUPPETEER_ARGS from env (comma-separated) and append container-safe flags.
+    const envArgs: string[] = (process.env.PUPPETEER_ARGS || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+    const safeArgs = [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--single-process',
+      '--no-zygote'
+    ];
+    puppeteerOptions.args = [...(puppeteerOptions.args || []), ...envArgs, ...safeArgs];
+
+    // Ensure puppeteer uses the Chromium binary available inside the container
+    puppeteerOptions.executablePath = process.env.CHROME_BIN || puppeteerOptions.executablePath || '/usr/bin/chromium';
+
+    // Log the final puppeteer options for diagnostics
+    this.logger.info('Puppeteer options for session init', { puppeteerOptions: { executablePath: puppeteerOptions.executablePath, args: puppeteerOptions.args } });
 
     const client = new Client({
       authStrategy,
@@ -82,7 +99,34 @@ export class ClientManager {
 
     this.setupHandlers(client, sessionId);
     this.clients.set(sessionId, client);
-    await client.initialize();
+
+    // Attempt initialize with retries to avoid leaving session stuck in `initializing`.
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await client.initialize();
+        break; // success
+      } catch (err: any) {
+        this.logger.error('Client.initialize failed', { err, attempt, sessionId });
+        // On final attempt, mark session as failed in DB so callers stop returning "initializing"
+        if (attempt === maxAttempts) {
+          try {
+            await Session.findOneAndUpdate({ sessionId }, { status: SessionStatus.FAILED, lastActivity: new Date(), lastError: err?.message || String(err) });
+          } catch (dbErr: any) {
+            this.logger.error('Failed to update session status to failed', { dbErr });
+          }
+          // Clean up the client instance
+          try { await client.destroy(); } catch (_) { /* ignore */ }
+          this.clients.delete(sessionId);
+          throw err;
+        }
+        // wait before retrying
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((res) => setTimeout(res, 2000 * attempt));
+        try { await client.destroy(); } catch (_) { /* ignore */ }
+      }
+    }
+
     return client;
   }
 
