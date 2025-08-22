@@ -21,7 +21,7 @@ services:
     env_file:
       - .env
     ports:
-      - "3000:3000"  # Application port
+      - "${SERVICE_PORT:-3000}:3000"
       - "9229:9229"   # Debug port for Node.js inspection
     volumes:
       # Enable hot reloading
