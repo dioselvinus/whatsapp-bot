@@ -7,6 +7,7 @@
  */
 
 import { AppConfig, RateLimitConfig, WebhookConfig, WebhookEventType } from '../types/index';
+import fs from 'fs';
 
 /**
  * Environment variables interface
@@ -16,6 +17,7 @@ interface EnvironmentVariables {
   LOG_LEVEL: string;
   MAX_SESSIONS: string;
   MONGO_URI: string;
+  MONGO_URI_FILE?: string | undefined;
   NODE_ENV: string;
   PORT: string;
   PUPPETEER_ARGS: string;
@@ -33,6 +35,7 @@ interface EnvironmentVariables {
   RETRY_WORKER_MAX_RETRIES?: string | undefined;
   SESSION_TIMEOUT: string;
   WEBHOOK_SECRET: string;
+  WEBHOOK_SECRET_FILE?: string | undefined;
   WEBHOOK_URLS: string;
   SENSITIVE_ENABLE?: string | undefined;
   SENSITIVE_REGEX_OTP?: string | undefined;
@@ -108,7 +111,8 @@ const parseEnv = (): Partial<EnvironmentVariables> => {
     CORS_ORIGINS: process.env.CORS_ORIGINS || '',
     LOG_LEVEL: process.env.LOG_LEVEL || DEFAULT_CONFIG.logLevel,
     MAX_SESSIONS: process.env.MAX_SESSIONS || DEFAULT_CONFIG.maxSessions.toString(),
-    MONGO_URI: process.env.MONGODB_URI || DEFAULT_CONFIG.mongoUri,
+    // Prefer Docker secret file if provided (MONGO_URI_FILE), otherwise environment variable
+    MONGO_URI: readSecretFromFile(process.env.MONGODB_URI_FILE) || process.env.MONGODB_URI || DEFAULT_CONFIG.mongoUri,
     NODE_ENV: process.env.NODE_ENV || DEFAULT_CONFIG.environment,
     PORT: process.env.PORT || DEFAULT_CONFIG.port.toString(),
     PUPPETEER_ARGS: process.env.PUPPETEER_ARGS || DEFAULT_CONFIG.puppeteerArgs.join(','),
@@ -125,7 +129,8 @@ const parseEnv = (): Partial<EnvironmentVariables> => {
     RETRY_WORKER_JITTER_MS: process.env.RETRY_WORKER_JITTER_MS,
     RETRY_WORKER_MAX_RETRIES: process.env.RETRY_WORKER_MAX_RETRIES,
     SESSION_TIMEOUT: process.env.SESSION_TIMEOUT || DEFAULT_CONFIG.sessionTimeout.toString(),
-    WEBHOOK_SECRET: process.env.WEBHOOK_SECRET || DEFAULT_CONFIG.webhookSecret,
+    // Prefer Docker secret file for webhook secret
+    WEBHOOK_SECRET: readSecretFromFile(process.env.WEBHOOK_SECRET_FILE) || process.env.WEBHOOK_SECRET || DEFAULT_CONFIG.webhookSecret,
     WEBHOOK_URLS: process.env.WEBHOOK_URLS || '',
     SENSITIVE_ENABLE: process.env.SENSITIVE_ENABLE,
     SENSITIVE_REGEX_OTP: process.env.SENSITIVE_REGEX_OTP,
@@ -293,3 +298,16 @@ export const isDevelopment = (): boolean => {
 };
 
 // Note: process is available as a global in Node.js runtime.
+
+// Helper to read secret from file when *_FILE env is provided (Docker secrets pattern)
+const readSecretFromFile = (filePath?: string | undefined): string | undefined => {
+  if (!filePath) return undefined;
+  try {
+    if (fs.existsSync(filePath)) {
+      return fs.readFileSync(filePath, 'utf8').trim();
+    }
+  } catch (err) {
+    // ignore and fall back to environment variable
+  }
+  return undefined;
+};

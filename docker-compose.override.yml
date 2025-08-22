@@ -31,4 +31,10 @@ services:
       - ./.wwebjs_auth:/app/.wwebjs_auth
       - ./.wwebjs_cache:/app/.wwebjs_cache
     # Override command for development with hot reloading
-    command: ["npm", "run", "dev"]
+    # Ensure mounted directories are writable by the non-root user before starting
+    # This avoids requiring manual host chown and helps RemoteAuth persist state.
+    # We keep this lightweight so no image rebuild is necessary.
+    shm_size: 512m
+    environment:
+      - PUPPETEER_ARGS=--no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage,--disable-gpu,--window-size=1280,720
+    command: ["sh", "-c", "chown -R 1001:1001 /app/.wwebjs_auth /app/.wwebjs_cache /app/logs || true; npm run dev"]

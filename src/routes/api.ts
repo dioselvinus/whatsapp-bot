@@ -10,6 +10,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { messageRoutes } from './messages';
 import { sessionRoutes } from './sessions';
 import debugWebhookRoutes from './debug-webhook';
+import { DatabaseManager } from '../models/database-manager';
 
 const router = Router();
 
@@ -18,9 +19,22 @@ router.get('/', (_req: Request, res: Response) => {
   res.status(200).json({ success: true, data: { service: 'WhatsApp Private Messaging Service', version: '1.0.0' } });
 });
 
-// Health - keep public (placed before API key middleware)
+// Liveness probe: fast, deterministic, lightweight
 router.get('/health', (_req: Request, res: Response) => {
-  res.status(200).json({ success: true, data: { service: 'WhatsApp Private Messaging Service', version: '1.0.0', status: 'healthy', timestamp: new Date().toISOString() } });
+  const version = process.env.VERSION || '1.0.0';
+  return res.status(200).json({ success: true, data: { service: 'WhatsApp Private Messaging Service', version, uptime: Math.floor(process.uptime()) } });
+});
+
+// Readiness probe: quick checks for essential dependencies (DB)
+router.get('/health/ready', async (_req: Request, res: Response) => {
+  try {
+    const dbMgr = DatabaseManager.getInstance();
+    const info = await dbMgr.getHealthInfo();
+    const ok = info && info.status === 'connected';
+    return res.status(ok ? 200 : 503).json({ success: ok, data: info });
+  } catch (err) {
+    return res.status(503).json({ success: false, error: 'readiness check failed' });
+  }
 });
 
 // Local debug webhook (public) to assist development and CI troubleshooting

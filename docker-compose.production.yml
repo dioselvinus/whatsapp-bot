@@ -39,6 +39,13 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - PUPPETEER_ARGS=--no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage,--disable-gpu,--window-size=1280,720
+      - CHROME_BIN=/usr/bin/chromium
+      - AUTH_DIR=/app/.wwebjs_auth
+      - CACHE_DIR=/app/.wwebjs_cache
+      # If using host-mounted secrets, point file env vars to the paths above
+      - MONGODB_URI_FILE=/run/secrets/MONGODB_URI
+      - WEBHOOK_SECRET_FILE=/run/secrets/WEBHOOK_SECRET
     env_file:
       - .env.production
     ports:
@@ -48,6 +55,11 @@ services:
       - ./.wwebjs_auth:/app/.wwebjs_auth
       - ./.wwebjs_cache:/app/.wwebjs_cache
       - ./logs:/app/logs
+      # ensure tmp writable directories are present and mounted
+      - ./tmp:/app/tmp
+      # Optional host-mounted secret files (non-swarm): create ./secrets and place files here
+      - ./secrets/mongo_uri:/run/secrets/MONGODB_URI:ro
+      - ./secrets/webhook_secret:/run/secrets/WEBHOOK_SECRET:ro
     logging:
       driver: "json-file"
       options:

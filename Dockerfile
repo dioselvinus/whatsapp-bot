@@ -47,10 +47,10 @@ WORKDIR /app
 FROM base AS dependencies
 
 # Copy package files
-COPY package*.json ./
+COPY package.json package-lock.json ./
 
 # Install all dependencies (dev + prod for flexibility)
-RUN npm ci --include=dev --legacy-peer-deps && \
+RUN npm ci --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force
 
 # ============================================================================
@@ -80,17 +80,20 @@ ENV NODE_ENV=development \
     # Enable debugging
     NODE_OPTIONS="--inspect=0.0.0.0:9229"
 
-# Copy source code
-COPY . .
+# Copy source code (set ownership to non-root user to avoid an expensive recursive chown later)
+COPY --chown=whatsapp:nodejs . .
 
-# Create development directories
+# Create development directories (only chown the directories we created; avoid `chown -R /app`)
 RUN mkdir -p \
     .wwebjs_auth \
     .wwebjs_cache \
     logs \
     tmp \
     uploads \
-    && chown -R whatsapp:nodejs /app
+    && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads || true
+
+# Install su-exec to allow privilege drop in entrypoint
+RUN apk add --no-cache su-exec
 
 # Switch to non-root user
 USER whatsapp
@@ -102,8 +105,9 @@ EXPOSE 3000 9229
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD curl -f http://localhost:3000/api/v1/health || exit 1
 
-# Use dumb-init for proper signal handling
-ENTRYPOINT ["dumb-init", "--"]
+# Use dumb-init for proper signal handling, and our entrypoint to setup mounts
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/docker-entrypoint.sh"]
 
 # Start with ts-node-dev for hot reloading
 CMD ["npm", "run", "dev"]
@@ -117,6 +121,7 @@ FROM base AS production
 RUN apk add --no-cache \
     xvfb \
     tzdata \
+    su-exec \
     && update-ca-certificates
 
 # Set production environment variables
@@ -128,23 +133,23 @@ ENV NODE_ENV=production \
     # Timezone
     TZ=UTC
 
-# Copy package files and install production dependencies only
-COPY package*.json ./
-RUN npm ci --omit=dev --legacy-peer-deps && \
+# Copy package files (explicit) and install production dependencies only
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force
 
 # Copy built application from builder stage
 COPY --from=builder --chown=whatsapp:nodejs /app/dist ./dist
 
-# Create necessary directories with proper permissions
+# Create necessary directories with proper permissions (avoid global recursive chown)
 RUN mkdir -p \
     .wwebjs_auth \
     .wwebjs_cache \
     logs \
     tmp \
     uploads \
-    && chown -R whatsapp:nodejs /app \
-    && chmod -R 750 /app
+    && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads || true \
+    && chmod 750 dist || true
 
 # Security: Set final permissions
 RUN chmod -R 550 dist/ && \
@@ -157,44 +162,13 @@ USER whatsapp
 # Expose application port
 EXPOSE 3000
 
-# Enhanced health check with comprehensive validation
-HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:3000/api/v1/health || \
-        node -e " \
-        const http = require('http'); \
-        const options = { \
-            hostname: 'localhost', \
-            port: 3000, \
-            path: '/health', \
-            method: 'GET', \
-            timeout: 10000 \
-        }; \
-        const req = http.request(options, (res) => { \
-            let data = ''; \
-            res.on('data', chunk => data += chunk); \
-            res.on('end', () => { \
-                try { \
-                    const health = JSON.parse(data); \
-                    if (res.statusCode === 200 && health.success) { \
-                        process.exit(0); \
-                    } else { \
-                        console.error('Health check failed:', health); \
-                        process.exit(1); \
-                    } \
-                } catch (e) { \
-                    console.error('Health check response parse error:', e); \
-                    process.exit(1); \
-                } \
-            }); \
-        }); \
-        req.on('error', (e) => { \
-            console.error('Health check request error:', e); \
-            process.exit(1); \
-        }); \
-        req.end();"
+# Healthcheck: keep fast and deterministic (simple HTTP probe)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD curl -fsS http://localhost:3000/api/v1/health || exit 1
 
-# Process management and signal handling
-ENTRYPOINT ["dumb-init", "--"]
+# Process management and signal handling and entrypoint for mount setup
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/docker-entrypoint.sh"]
 
 # Start application with enhanced monitoring
 CMD ["node", "--enable-source-maps", "--trace-warnings", "dist/index.js"]
