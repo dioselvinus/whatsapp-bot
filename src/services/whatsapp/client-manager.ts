@@ -11,6 +11,10 @@ import mongoose from 'mongoose';
 import * as fs from 'fs';
 import * as path from 'path';
 
+// If build environment lacks @types/node, provide a minimal ambient declaration
+// so references to `process` (env, cwd, chdir) don't cause a type error.
+declare const process: any;
+
 export interface ClientManagerDeps {
   logger: Logger;
   mongoStore: typeof MongoStore | null;
@@ -51,17 +55,55 @@ export class ClientManager {
     try { fs.mkdirSync(authDir, { recursive: true }); } catch (err) { this.logger.warn('Could not create authDir, continuing', { authDir, err }); }
     try { fs.mkdirSync(cacheDir, { recursive: true }); } catch (err) { this.logger.warn('Could not create cacheDir, continuing', { cacheDir, err }); }
 
+    // Determine whether the auth directory is writable. Some container setups
+    // mount only specific paths as writable while the container root is read-only.
+    // If authDir is not writable we must disable RemoteAuth's periodic backup to
+    // disk (which attempts to write a ZIP into the working directory) to avoid
+    // uncaught EROFS exceptions that crash the process.
+    let authDirWritable = false;
+    try {
+      fs.accessSync(authDir, fs.constants.W_OK);
+      authDirWritable = true;
+    } catch (_err) {
+      authDirWritable = false;
+    }
+
+    // RemoteAuth data path: prefer host-mounted authDir but fall back to a writable
+    // ephemeral path under /tmp when the configured authDir is read-only. This
+    // prevents the library from attempting to write backups into the container
+    // root and crashing with EROFS.
+    const remoteAuthDataPath = this.mongoStore
+      ? (authDirWritable ? authDir : path.join('/tmp', `.wwebjs_remote_${sessionId}`))
+      : undefined;
+
+    if (!authDirWritable && this.mongoStore) {
+      try {
+        fs.mkdirSync(remoteAuthDataPath as string, { recursive: true });
+        this.logger.warn('Auth directory not writable; using ephemeral /tmp path for RemoteAuth data (non-persistent)', { authDir, remoteAuthDataPath });
+      } catch (mkdirErr) {
+        this.logger.warn('Failed to create fallback remote auth data path under /tmp; RemoteAuth may still attempt writes', { remoteAuthDataPath, mkdirErr });
+      }
+
+    }
+
     const authStrategy = this.mongoStore ?
       new RemoteAuth({
         store: this.mongoStore,
         clientId: sessionId,
-        dataPath: authDir,
-        backupSyncIntervalMs: 300000
+        dataPath: remoteAuthDataPath || authDir,
+        // If the authDir is not writable, disable periodic backup to disk to
+        // avoid 'EROFS: read-only file system' errors coming from the
+        // library attempting to write a zip file into the container's cwd.
+        backupSyncIntervalMs: authDirWritable ? 300000 : 0
       }) :
       new LocalAuth({
         clientId: sessionId,
         dataPath: authDir
       });
+
+    if (!authDirWritable && this.mongoStore) {
+      this.logger.warn('Auth directory not writable; RemoteAuth on-disk backups disabled to avoid EROFS', { authDir });
+    }
 
     // Build puppeteer options. RemoteAuth is incompatible with a user-supplied
     // userDataDir, so only set userDataDir when we're using LocalAuth.
@@ -100,13 +142,34 @@ export class ClientManager {
     this.setupHandlers(client, sessionId);
     this.clients.set(sessionId, client);
 
+    // Keep original cwd so we can restore it after initialization. Some
+    // libraries attempt to write backup zips into the process cwd which may
+    // be read-only in production container setups; temporarily switching to a
+    // writable directory avoids uncaught EROFS exceptions.
+    const originalCwd = process.cwd();
+    const initCwd = (!authDirWritable && this.mongoStore) ? (remoteAuthDataPath as string) : originalCwd;
+
     // Attempt initialize with retries to avoid leaving session stuck in `initializing`.
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      // If required, switch cwd to a writable location before initialization.
+      if (initCwd !== originalCwd) {
+        try { process.chdir(initCwd); } catch (chErr) { this.logger.warn('Failed to switch cwd before initialization', { initCwd, chErr }); }
+      }
+
       try {
         await client.initialize();
+        // restore cwd after successful init
+        if (initCwd !== originalCwd) {
+          try { process.chdir(originalCwd); } catch (chErr) { this.logger.warn('Failed to restore original cwd after initialization', { originalCwd, chErr }); }
+        }
         break; // success
       } catch (err: any) {
+        // restore cwd on error before handling
+        if (initCwd !== originalCwd) {
+          try { process.chdir(originalCwd); } catch (chErr) { this.logger.warn('Failed to restore original cwd after failed initialization', { originalCwd, chErr }); }
+        }
+
         this.logger.error('Client.initialize failed', { err, attempt, sessionId });
         // On final attempt, mark session as failed in DB so callers stop returning "initializing"
         if (attempt === maxAttempts) {

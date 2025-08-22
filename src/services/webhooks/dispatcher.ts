@@ -7,6 +7,8 @@ import { getConfig } from '../../config';
 import https from 'https';
 import http from 'http';
 
+declare const process: any;
+
 export interface WebhookDispatcherDeps {
   webhooks: WebhookConfig[];
   emitter: EventEmitter;
@@ -18,6 +20,12 @@ export class WebhookDispatcher {
   private emitter: EventEmitter;
   private logger: Logger;
   private started = false;
+  // In-memory map of webhook URL -> suppression-until timestamp (ms). When a
+  // webhook permanently fails after retries we add it here for a short cooldown
+  // to avoid repeated noisy retries. This is intentionally ephemeral and will
+  // be reset on process restart.
+  private failureSuppressions: Map<string, number> = new Map();
+  private webhookCooldownMs = 5 * 60 * 1000; // 5 minutes
 
   constructor(deps: WebhookDispatcherDeps) {
     this.webhooks = deps.webhooks || [];
@@ -28,6 +36,12 @@ export class WebhookDispatcher {
   start() {
     if (this.started) return;
     this.started = true;
+
+    // Start background health-checker that will probe suppressed webhook URLs
+    // and automatically clear suppression when the endpoint becomes reachable.
+    // This prevents permanently silencing webhooks forever while allowing the
+    // system to recover automatically when the remote endpoint comes back up.
+    this.startSuppressionHealthChecker();
 
     const events = [
       'session:qr_received',
@@ -53,6 +67,136 @@ export class WebhookDispatcher {
     }
 
     this.logger.info('WebhookDispatcher started', { configured: this.webhooks.length });
+  }
+
+  // Background health-checker state
+  private suppressionCheckerInterval: any = null; // keep `any` to avoid node type dependency
+  private suppressionProbeIntervalMs = 60 * 1000; // check suppressed URLs every 60s
+  // Track whether we've registered process shutdown handlers for the suppression checker
+  private suppressionShutdownRegistered: boolean = false;
+  private suppressionShutdownHandlers: { sigint?: () => void; sigterm?: () => void; beforeExit?: () => void } = {};
+
+  private startSuppressionHealthChecker(): void {
+    // avoid multiple timers
+    if (this.suppressionCheckerInterval) return;
+    this.suppressionCheckerInterval = setInterval(async () => {
+      try {
+        const now = Date.now();
+        const toProbe: string[] = [];
+        for (const [url, until] of this.failureSuppressions.entries()) {
+          if (now >= until) toProbe.push(url);
+        }
+
+        if (!toProbe.length) return;
+
+        for (const url of toProbe) {
+          try {
+            const ok = await this.attemptProbe(url);
+            if (ok) {
+              this.failureSuppressions.delete(url);
+              this.logger.info('Webhook suppression cleared after successful probe', { url });
+            } else {
+              // still failing: extend suppression by configured cooldown
+              const newUntil = Date.now() + this.webhookCooldownMs;
+              this.failureSuppressions.set(url, newUntil);
+              this.logger.warn('Webhook still unhealthy; suppression extended', { url, suppressedUntil: new Date(newUntil).toISOString() });
+            }
+          } catch (e) {
+            // On unexpected errors, extend suppression to avoid flapping
+            const newUntil = Date.now() + this.webhookCooldownMs;
+            this.failureSuppressions.set(url, newUntil);
+            this.logger.debug('Probe failed with error; suppression extended', { url, err: String(e), suppressedUntil: new Date(newUntil).toISOString() });
+          }
+        }
+      } catch (e) {
+        this.logger.debug('Suppression health-checker error', { err: String(e) });
+      }
+    }, this.suppressionProbeIntervalMs);
+
+    // Register process shutdown handlers so we stop the interval cleanly when the
+    // process is exiting (SIGINT/SIGTERM/beforeExit). Use `(process as any)` to
+    // avoid hard dependency on Node typings in environments where dev types are
+    // not available during build.
+    try {
+      if (!this.suppressionShutdownRegistered && typeof process !== 'undefined') {
+        const handler = () => {
+          try {
+            this.stopSuppressionHealthChecker();
+          } catch (e) {
+            // swallow errors during shutdown
+          }
+        };
+        (process as any).on && (process as any).on('SIGINT', handler);
+        (process as any).on && (process as any).on('SIGTERM', handler);
+        (process as any).on && (process as any).on('beforeExit', handler);
+        this.suppressionShutdownHandlers = { sigint: handler, sigterm: handler, beforeExit: handler };
+        this.suppressionShutdownRegistered = true;
+      }
+    } catch (e) {
+      // Non-fatal: continue without registered handlers
+      this.logger.debug('Failed to register suppression shutdown handlers', { err: String(e) });
+    }
+  }
+
+  private stopSuppressionHealthChecker(): void {
+    try {
+      if (this.suppressionCheckerInterval) {
+        clearInterval(this.suppressionCheckerInterval);
+        this.suppressionCheckerInterval = null;
+      }
+      // If we previously registered shutdown handlers, remove them to avoid
+      // leaking listeners when the dispatcher is stopped programmatically.
+      try {
+        if (this.suppressionShutdownRegistered && typeof process !== 'undefined') {
+          const h = this.suppressionShutdownHandlers;
+          if (h.sigint) (process as any).removeListener && (process as any).removeListener('SIGINT', h.sigint);
+          if (h.sigterm) (process as any).removeListener && (process as any).removeListener('SIGTERM', h.sigterm);
+          if (h.beforeExit) (process as any).removeListener && (process as any).removeListener('beforeExit', h.beforeExit);
+          this.suppressionShutdownHandlers = {};
+          this.suppressionShutdownRegistered = false;
+        }
+      } catch (e) {
+        this.logger.debug('Failed to remove suppression shutdown handlers', { err: String(e) });
+      }
+    } catch (e) {
+      this.logger.debug('Failed to stop suppression health checker', { err: String(e) });
+    }
+  }
+
+  private async attemptProbe(urlStr: string): Promise<boolean> {
+    // Perform a lightweight HEAD request to check reachability. Fall back to GET
+    // if HEAD is not allowed. Use the global fetch available in Node 18+.
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : (undefined as any);
+      const timeoutMs = 5000;
+      let timer: any = null;
+      if (controller) timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(urlStr, { method: 'HEAD', signal: controller ? controller.signal : undefined });
+        if (timer) clearTimeout(timer);
+        if (res && res.ok) return true;
+        // if HEAD returned non-OK, try GET as some endpoints reject HEAD
+        if (res && res.status >= 400) {
+          const controller2 = typeof AbortController !== 'undefined' ? new AbortController() : (undefined as any);
+          let timer2: any = null;
+          if (controller2) timer2 = setTimeout(() => controller2.abort(), timeoutMs);
+          try {
+            const res2 = await fetch(urlStr, { method: 'GET', signal: controller2 ? controller2.signal : undefined });
+            if (timer2) clearTimeout(timer2);
+            return Boolean(res2 && res2.ok);
+          } catch (e) {
+            if (timer2) clearTimeout(timer2);
+            return false;
+          }
+        }
+        return false;
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        return false;
+      }
+    } catch (e) {
+      return false;
+    }
   }
 
   // helper: normalize user-configured event names (legacy dotted names or aliases)
@@ -202,6 +346,20 @@ export class WebhookDispatcher {
   }
 
   private async postWithRetry(wh: WebhookConfig, event: WebhookEvent): Promise<void> {
+    // If this webhook URL was recently marked as permanently-failed, skip
+    // attempting delivery for the suppression period to avoid log noise and
+    // excessive network attempts.
+    try {
+      const until = this.failureSuppressions.get(wh.url);
+      if (until && Date.now() < until) {
+        this.logger.warn('Webhook temporarily suppressed due to recent permanent failures', { url: wh.url, suppressedUntil: new Date(until).toISOString() });
+        return;
+      }
+    } catch (e) {
+      // Non-fatal; continue with delivery attempts
+      this.logger.debug('Failed checking webhook suppression map', { url: wh.url, err: String(e) });
+    }
+
     const body = JSON.stringify(event);
     const maxRetries = typeof wh.maxRetries === 'number' ? wh.maxRetries : 3;
     const baseDelay = typeof wh.retryDelay === 'number' ? wh.retryDelay : 1000;
@@ -307,5 +465,13 @@ export class WebhookDispatcher {
     }
 
     this.logger.error('Webhook permanently failed after retries', { url: wh.url, event: event.type, error: (lastError as Error)?.message || String(lastError) });
+    // Suppress further attempts for a cooldown period to avoid noisy repeated retries.
+    try {
+      const cooldown = this.webhookCooldownMs;
+      this.failureSuppressions.set(wh.url, Date.now() + cooldown);
+      this.logger.warn('Webhook suppressed after permanent failure', { url: wh.url, cooldownMs: cooldown });
+    } catch (e) {
+      this.logger.debug('Failed to set webhook suppression', { url: wh.url, err: String(e) });
+    }
   }
 }
