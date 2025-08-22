@@ -120,18 +120,41 @@ export class ClientManager {
       puppeteerOptions.userDataDir = cacheDir;
     }
 
-    // Merge PUPPETEER_ARGS from env (comma-separated) and append container-safe flags.
-    const envArgs: string[] = (process.env.PUPPETEER_ARGS || '').split(',').map((s: string) => s.trim()).filter(Boolean);
-    // Keep only container-safe args that are known to be compatible with
-    // modern Chromium headless; avoid '--single-process' and '--no-zygote'
-    // which can lead to the "Multiple targets are not supported in headless mode" error.
+    // Merge PUPPETEER_ARGS from env (allow comma-separated list). Some values
+    // like --window-size=1280,720 contain a comma which naïve splitting breaks
+    // into two tokens; handle that by joining numeric tokens back onto the
+    // previous token. Also filter out flags known to be incompatible with the
+    // new Chromium headless mode.
+    const rawEnvArgs = String(process.env.PUPPETEER_ARGS || '');
+    const parsedEnvArgs: string[] = [];
+    if (rawEnvArgs) {
+      const parts = rawEnvArgs.split(',').map(p => String(p).trim()).filter(Boolean);
+      for (const p of parts) {
+        // If a token is purely numeric it's likely the second half of a
+        // comma-separated window-size value (e.g. "1280,720"). Attach it
+        // to the previous token instead of treating it as a standalone arg.
+        if (/^\d+$/.test(p) && parsedEnvArgs.length) {
+          parsedEnvArgs[parsedEnvArgs.length - 1] = `${parsedEnvArgs[parsedEnvArgs.length - 1]},${p}`;
+        } else {
+          parsedEnvArgs.push(p);
+        }
+      }
+    }
+
+    // Remove flags that are known to be incompatible with modern headless
+    // Chromium implementations.
+    const incompatible = new Set(['--single-process', '--no-zygote']);
+    const filteredEnvArgs = parsedEnvArgs.filter(a => !incompatible.has(a));
+
     const safeArgs = [
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
       '--disable-gpu'
     ];
-    puppeteerOptions.args = [...(puppeteerOptions.args || []), ...envArgs, ...safeArgs];
+
+    // Merge and deduplicate args, keeping original order where possible.
+    puppeteerOptions.args = Array.from(new Set([...(puppeteerOptions.args || []), ...filteredEnvArgs, ...safeArgs]));
 
     // Ensure puppeteer uses the Chromium binary available inside the container
     puppeteerOptions.executablePath = process.env.CHROME_BIN || puppeteerOptions.executablePath || '/usr/bin/chromium';
