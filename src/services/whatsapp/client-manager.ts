@@ -8,6 +8,8 @@ import { getConfig } from '../../config';
 import { ClientHandlers } from './client-handlers';
 import { EventEmitter } from 'events';
 import mongoose from 'mongoose';
+import * as fs from 'fs';
+import * as path from 'path';
 
 export interface ClientManagerDeps {
   logger: Logger;
@@ -39,21 +41,36 @@ export class ClientManager {
   }
 
   async createAndInitClient(sessionId: string): Promise<Client> {
+    // Respect mounted writable directories for auth and cache
+    const authDir = process.env.AUTH_DIR || path.join(process.cwd(), '.wwebjs_auth');
+    const cacheDir = process.env.CACHE_DIR || path.join(process.cwd(), '.wwebjs_cache');
+
+    // Ensure directories exist where possible. If the filesystem is read-only
+    // the mkdir will fail — we catch and warn but continue to allow the
+    // application to attempt to operate with the provided paths.
+    try { fs.mkdirSync(authDir, { recursive: true }); } catch (err) { this.logger.warn('Could not create authDir, continuing', { authDir, err }); }
+    try { fs.mkdirSync(cacheDir, { recursive: true }); } catch (err) { this.logger.warn('Could not create cacheDir, continuing', { cacheDir, err }); }
+
+    const authStrategy = this.mongoStore ?
+      new RemoteAuth({
+        store: this.mongoStore,
+        clientId: sessionId,
+        dataPath: authDir,
+        backupSyncIntervalMs: 300000
+      }) :
+      new LocalAuth({
+        clientId: sessionId,
+        dataPath: authDir
+      });
+
     const client = new Client({
-      authStrategy: this.mongoStore ?
-        new RemoteAuth({
-          store: this.mongoStore,
-          clientId: sessionId,
-          dataPath: './.wwebjs_auth',
-          backupSyncIntervalMs: 300000
-        }) :
-        new LocalAuth({
-          clientId: sessionId,
-          dataPath: './.wwebjs_auth'
-        }),
+      authStrategy,
       puppeteer: {
         headless: this.config.puppeteer.headless,
-        args: this.config.puppeteer.args
+        args: this.config.puppeteer.args,
+        // Ensure puppeteer uses the mounted cache directory for browser
+        // profile and temporary artifacts.
+        userDataDir: cacheDir
       }
     });
 
