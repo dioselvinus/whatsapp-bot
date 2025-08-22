@@ -136,7 +136,9 @@ ENV NODE_ENV=production \
 # Copy package files (explicit) and install production dependencies only
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
-    npm cache clean --force
+    npm cache clean --force && \
+    # Ensure node_modules are readable by the non-root app user created in the base stage
+    chown -R whatsapp:nodejs node_modules || true
 
 # Copy built application from builder stage
 COPY --from=builder --chown=whatsapp:nodejs /app/dist ./dist
