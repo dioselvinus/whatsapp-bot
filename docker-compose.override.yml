@@ -9,9 +9,9 @@ services:
     ports:
       - "27017:27017"  # Expose for development tools
     environment:
-      MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: dev_password
-      MONGO_INITDB_DATABASE: whatsapp_dev
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME}
 
   # WhatsApp Service Development Configuration
   whatsapp-service:
