@@ -41,6 +41,9 @@ RUN addgroup -g 1001 -S nodejs && \
 
 WORKDIR /app
 
+# Ensure both chromium and chromium-browser paths exist for consumers of different env names
+RUN ln -sf /usr/bin/chromium /usr/bin/chromium-browser || true
+
 # ============================================================================
 # Dependencies Stage - Install and cache dependencies
 # ============================================================================

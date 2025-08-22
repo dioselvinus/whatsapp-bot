@@ -22,9 +22,9 @@ export interface ClientManagerDeps {
 }
 
 export class ClientManager {
-  private logger: Logger;
-  private mongoStore: typeof MongoStore | null;
-  private emitter: EventEmitter;
+  private readonly logger: Logger;
+  private readonly mongoStore: typeof MongoStore | null;
+  private readonly emitter: EventEmitter;
   private config = getConfig();
   private clients: Map<string, Client> = new Map();
   private handlers: ClientHandlers;
@@ -60,7 +60,7 @@ export class ClientManager {
     // If authDir is not writable we must disable RemoteAuth's periodic backup to
     // disk (which attempts to write a ZIP into the working directory) to avoid
     // uncaught EROFS exceptions that crash the process.
-    let authDirWritable = false;
+    let authDirWritable: boolean;
     try {
       fs.accessSync(authDir, fs.constants.W_OK);
       authDirWritable = true;
@@ -108,7 +108,10 @@ export class ClientManager {
     // Build puppeteer options. RemoteAuth is incompatible with a user-supplied
     // userDataDir, so only set userDataDir when we're using LocalAuth.
     const puppeteerOptions: any = {
-      headless: this.config.puppeteer.headless,
+      // prefer the new headless mode when a headless run is requested; this
+      // avoids errors with modern Chromium builds that reject certain
+      // combinations ("Multiple targets are not supported in headless mode").
+      headless: (this.config.puppeteer.headless || String(this.config.puppeteer.headless) === 'true') ? 'new' : this.config.puppeteer.headless,
       args: Array.isArray(this.config.puppeteer.args) ? [...this.config.puppeteer.args] : (this.config.puppeteer.args ? [this.config.puppeteer.args] : [])
     };
     if (!this.mongoStore) {
@@ -119,12 +122,14 @@ export class ClientManager {
 
     // Merge PUPPETEER_ARGS from env (comma-separated) and append container-safe flags.
     const envArgs: string[] = (process.env.PUPPETEER_ARGS || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+    // Keep only container-safe args that are known to be compatible with
+    // modern Chromium headless; avoid '--single-process' and '--no-zygote'
+    // which can lead to the "Multiple targets are not supported in headless mode" error.
     const safeArgs = [
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
-      '--single-process',
-      '--no-zygote'
+      '--disable-gpu'
     ];
     puppeteerOptions.args = [...(puppeteerOptions.args || []), ...envArgs, ...safeArgs];
 
@@ -149,7 +154,7 @@ export class ClientManager {
     const originalCwd = process.cwd();
     const initCwd = (!authDirWritable && this.mongoStore) ? (remoteAuthDataPath as string) : originalCwd;
 
-    // Attempt initialize with retries to avoid leaving session stuck in `initializing`.
+    // Attempt to initialize with retries to avoid leaving session stuck in `initializing`.
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       // If required, switch cwd to a writable location before initialization.
