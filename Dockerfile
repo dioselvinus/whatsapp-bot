@@ -53,10 +53,11 @@ RUN if [ ! -L /usr/bin/chromium-browser ]; then ln -sf /usr/bin/chromium /usr/bi
 FROM base AS dependencies
 
 # Copy package files
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json* ./
 
 # Install all dependencies (dev + prod for flexibility)
-RUN npm ci --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
+# Use npm install instead of npm ci to handle new dependencies
+RUN npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force
 
 # ============================================================================
@@ -140,8 +141,8 @@ ENV NODE_ENV=production \
     TZ=UTC
 
 # Copy package files (explicit) and install production dependencies only
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
+COPY package.json package-lock.json* ./
+RUN npm install --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force && \
     # Ensure node_modules are readable by the non-root app user created in the base stage
     chown -R whatsapp:nodejs node_modules || true
