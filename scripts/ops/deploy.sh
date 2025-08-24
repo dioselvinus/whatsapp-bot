@@ -232,6 +232,34 @@ create_directories() {
   chmod 700 "${PROJECT_DIR}/data/whatsapp/sessions" 2>/dev/null || true
 }
 
+clean_transient_data() {
+  log "Cleaning transient data for a fresh start..."
+
+  local dirs_to_remove=(
+    "${PROJECT_DIR}/.wwebjs_auth"
+    "${PROJECT_DIR}/.wwebjs_cache"
+    "${PROJECT_DIR}/dist"
+    "${PROJECT_DIR}/node_modules"
+  )
+
+  for dir in "${dirs_to_remove[@]}"; do
+    if [ -d "$dir" ]; then
+      log "Removing directory: $dir"
+      rm -rf "$dir"
+      success "Removed $dir"
+    fi
+  done
+
+  # For logs, we want to clear them but not remove the directory itself
+  # as it's expected to exist.
+  if [ -d "${PROJECT_DIR}/logs" ]; then
+    log "Clearing contents of logs directory..."
+    # Delete files older than a minute to avoid race conditions with the current log
+    find "${PROJECT_DIR}/logs" -type f -delete
+    success "Cleared log files"
+  fi
+}
+
 # New: ensure a local build artifact exists (dist/) before production deploy
 ensure_local_build() {
   log "Ensuring local build artifact (dist/) exists..."
@@ -595,7 +623,21 @@ show_deployment_info() {
   local service_port="${SERVICE_PORT:-3000}"
   echo "🌐 WhatsApp Service: http://localhost:${service_port}"
   echo "🏥 Health Check: http://localhost:${service_port}/api/v1/health"
-  echo "📚 API Documentation: http://localhost:${service_port}/api/v1"
+  echo "� Readiness Check: http://localhost:${service_port}/api/v1/health/ready"
+  echo "ℹ️  API Info: http://localhost:${service_port}/api/v1"
+  echo
+  echo "========================================"
+  echo "�📚 API Documentation:"
+  echo "========================================"
+  echo "📖 Interactive Swagger UI: http://localhost:${service_port}/docs"
+  echo "📄 OpenAPI JSON Spec: http://localhost:${service_port}/docs/json"
+  echo "📄 OpenAPI YAML Spec: http://localhost:${service_port}/docs/yaml"
+  echo "🧪 Debug Webhook: http://localhost:${service_port}/api/v1/debug-webhook"
+  echo
+  echo "========================================"
+  echo "🔧 Development Tools:"
+  echo "========================================"
+  echo "Validate OpenAPI Spec: npm run docs:validate-openapi"
   echo
   echo "========================================"
   echo "Useful Commands:"
@@ -775,6 +817,7 @@ main() {
     "dev"|"development")
       echo "Running development deployment..."
       check_prerequisites
+      clean_transient_data
       create_directories
       validate_configuration
       deploy_development

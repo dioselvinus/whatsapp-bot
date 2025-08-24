@@ -1186,15 +1186,10 @@ components:
               type: object
               required:
                 - qrCode
-                - expiresAt
               properties:
                 qrCode:
                   type: string
                   description: Base64 encoded QR code image
-                expiresAt:
-                  type: string
-                  format: date-time
-                  description: QR code expiration time
 
     # Webhook configuration
     WebhookConfig:
