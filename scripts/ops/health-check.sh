@@ -320,21 +320,69 @@ check_log_errors() {
 check_whatsapp_sessions() {
     echo "Checking WhatsApp sessions..."
 
-    local sessions_dir="${PROJECT_DIR}/data/whatsapp/sessions"
+    # Prefer wwebjs auth/cache directories which the project currently uses.
+    local auth_dir
+    local cache_dir
 
-    if [ ! -d "$sessions_dir" ]; then
-        warning "Sessions directory not found: $sessions_dir"
-        return 0
+    auth_dir="${AUTH_DIR:-${PROJECT_DIR}/.wwebjs_auth}"
+    cache_dir="${CACHE_DIR:-${PROJECT_DIR}/.wwebjs_cache}"
+
+    # If relative paths were provided, make them absolute
+    case "$auth_dir" in
+        /*) ;;
+        *) auth_dir="${PROJECT_DIR}/${auth_dir}" ;;
+    esac
+    case "$cache_dir" in
+        /*) ;;
+        *) cache_dir="${PROJECT_DIR}/${cache_dir}" ;;
+    esac
+
+    local found=0
+
+    if [ -d "$auth_dir" ]; then
+        # Count files/dirs in auth_dir (some wwebjs stores session files here)
+        local auth_count
+        auth_count=$(find "$auth_dir" -mindepth 1 -maxdepth 2 -print 2>/dev/null | wc -l || echo 0)
+        if [ "$auth_count" -gt 0 ]; then
+            success "Found $auth_count entries in auth directory: $auth_dir"
+            found=1
+        else
+            warning "Auth directory exists but appears empty: $auth_dir"
+        fi
+    else
+        warning "Auth directory not found: $auth_dir"
     fi
 
-    local session_count
-    session_count=$(find "$sessions_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+    if [ -d "$cache_dir" ]; then
+        local cache_count
+        cache_count=$(find "$cache_dir" -mindepth 1 -maxdepth 2 -print 2>/dev/null | wc -l || echo 0)
+        if [ "$cache_count" -gt 0 ]; then
+            success "Found $cache_count entries in cache directory: $cache_dir"
+            found=1
+        else
+            warning "Cache directory exists but appears empty: $cache_dir"
+        fi
+    else
+        warning "Cache directory not found: $cache_dir"
+    fi
 
-    if [ "$session_count" -gt 0 ]; then
-        success "Found $session_count WhatsApp sessions"
+    # Legacy fallback: data/whatsapp/sessions (kept for backward compatibility)
+    local legacy_sessions_dir="${PROJECT_DIR}/data/whatsapp/sessions"
+    if [ -d "$legacy_sessions_dir" ]; then
+        local session_count
+        session_count=$(find "$legacy_sessions_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l || echo 0)
+        if [ "$session_count" -gt 0 ]; then
+            success "Found $session_count WhatsApp sessions in legacy path: $legacy_sessions_dir"
+            found=1
+        else
+            warning "Legacy sessions directory exists but contains no sessions: $legacy_sessions_dir"
+        fi
+    fi
+
+    if [ "$found" -eq 1 ]; then
         return 0
     else
-        warning "No WhatsApp sessions found"
+        warning "No WhatsApp session data detected in auth/cache or legacy session directories"
         return 0
     fi
 }

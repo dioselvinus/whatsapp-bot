@@ -67,6 +67,58 @@ error() {
   fi
 }
 
+# Confirmation helper for destructive actions
+confirm_destructive_action() {
+  # $1 = human friendly description of what will be done
+  local msg="$1"
+
+  # If explicit force flag is set in environment or via --force/--yes, allow
+  if [ "${FORCE_CLEAN:-false}" = "true" ]; then
+    if [ "${YES_ALIAS:-false}" = "true" ]; then
+      log "Auto-confirm detected (--yes) — proceeding with destructive action: ${msg}"
+    else
+      log "Force flag detected (--force) — proceeding with destructive action: ${msg}"
+    fi
+    return 0
+  fi
+
+  # Only require confirmation for non-development targets
+  if [ "${DEPLOY_TARGET:-development}" = "dev" ] || [ "${DEPLOY_TARGET:-development}" = "development" ]; then
+    # development is permissive
+    return 0
+  fi
+
+  # Prompt customization and timeout via environment variables
+  local prompt
+  prompt=${DESTRUCTIVE_CONFIRM_PROMPT:-"Type 'yes' to confirm and continue (any other input will abort): "}
+  local timeout
+  timeout=${DESTRUCTIVE_CONFIRM_TIMEOUT:-30}
+
+  # If running interactively, prompt for an exact 'yes' confirmation with timeout
+  if [ -t 1 ]; then
+    warning "Destructive action requested in '${DEPLOY_TARGET}' environment: ${msg}"
+    echo
+    # Use read with timeout; on timeout, read exits non-zero
+    if ! read -r -t "$timeout" -p "$prompt" CONFIRMATION; then
+      warning "Confirmation timed out after ${timeout}s — aborting destructive action"
+      echo
+      return 1
+    fi
+    echo
+    if [ "${CONFIRMATION}" = "yes" ]; then
+      log "User confirmed destructive action"
+      return 0
+    else
+      warning "User did not confirm — aborting destructive action"
+      return 1
+    fi
+  else
+    # Non-interactive shells must provide --force or --yes explicitly
+    error "Non-interactive shell: destructive action in '${DEPLOY_TARGET}' requires --force or --yes. Aborting."
+    return 1
+  fi
+}
+
 # Signal handlers (commented out for debugging)
 handle_interrupt() {
   warning "Deployment interrupted by user"
@@ -214,35 +266,142 @@ EOF
 create_directories() {
   log "Creating necessary directories..."
 
+  # By default we avoid creating host-side `data/` folders unless explicitly enabled.
+  # Some setups prefer the container to manage its own volumes and don't want host folders.
+  # Set CREATE_DATA_DIRS=true to enable creating data/* directories on the host.
+  if [ "${CREATE_DATA_DIRS:-false}" != "true" ]; then
+    log "CREATE_DATA_DIRS is not true — skipping creation of host data directories (data/*)"
+    # Still ensure runtime-needed infrastructure exists: logs and backups
+    mkdir -p "${PROJECT_DIR}/logs"
+    mkdir -p "${PROJECT_DIR}/backups"
+    # Ensure sensible permissions when only creating logs/backups
+    chmod 755 "${PROJECT_DIR}/logs" 2>/dev/null || true
+    chmod 700 "${PROJECT_DIR}/backups" 2>/dev/null || true
+    success "Ensured directories: logs, backups (permissions applied)"
+    return 0
+  fi
+
+  # When creating host-side data dirs, prefer creating auth/cache dirs used by wwebjs
+  # rather than legacy data/whatsapp paths.
+  # Allow overriding via AUTH_DIR and CACHE_DIR env variables (can be absolute or relative).
+  local resolved_auth_dir
+  local resolved_cache_dir
+
+  resolved_auth_dir="${AUTH_DIR:-.wwebjs_auth}"
+  resolved_cache_dir="${CACHE_DIR:-.wwebjs_cache}"
+
+  # If the configured paths are not absolute, make them relative to PROJECT_DIR
+  case "$resolved_auth_dir" in
+    /*) auth_dir_path="$resolved_auth_dir" ;;
+    *) auth_dir_path="${PROJECT_DIR}/${resolved_auth_dir}" ;;
+  esac
+  case "$resolved_cache_dir" in
+    /*) cache_dir_path="$resolved_cache_dir" ;;
+    *) cache_dir_path="${PROJECT_DIR}/${resolved_cache_dir}" ;;
+  esac
+
   local dirs=(
-    "data/mongodb"
-    "data/whatsapp/sessions"
-    "data/whatsapp/cache"
-    "logs"
-    "backups"
+    "$auth_dir_path"
+    "$cache_dir_path"
+    "${PROJECT_DIR}/logs"
+    "${PROJECT_DIR}/backups"
   )
 
   for dir in "${dirs[@]}"; do
-    mkdir -p "${PROJECT_DIR}/${dir}"
-    success "Ensured directory: $dir"
+    mkdir -p "$dir"
+    success "Ensured directory: ${dir#${PROJECT_DIR}/}"
   done
 
   chmod 755 "${PROJECT_DIR}/data" 2>/dev/null || true
   chmod 755 "${PROJECT_DIR}/logs" 2>/dev/null || true
-  chmod 700 "${PROJECT_DIR}/data/whatsapp/sessions" 2>/dev/null || true
+  chmod 700 "$auth_dir_path" 2>/dev/null || true
 }
 
 clean_transient_data() {
   log "Cleaning transient data for a fresh start..."
 
+  # Protect destructive cleanup in staging/production by requiring explicit confirmation
+  if ! confirm_destructive_action "Remove auth/session/dist/node_modules and clear logs/backups"; then
+    warning "Skipping destructive cleanup due to missing confirmation"
+    return 0
+  fi
+
+  # Resolve auth/cache directories (absolute paths) used by the WhatsApp client (wwebjs)
+  local auth_dir
+  local cache_dir
+
+  auth_dir="${AUTH_DIR:-${PROJECT_DIR}/.wwebjs_auth}"
+  cache_dir="${CACHE_DIR:-${PROJECT_DIR}/.wwebjs_cache}"
+
+  # If AUTH_DIR/CACHE_DIR are relative, make them absolute
+  case "$auth_dir" in
+    /*) ;;
+    *) auth_dir="${PROJECT_DIR}/${auth_dir}" ;;
+  esac
+  case "$cache_dir" in
+    /*) ;;
+    *) cache_dir="${PROJECT_DIR}/${cache_dir}" ;;
+  esac
+
+  # Handle auth/cache directories (.wwebjs_auth and .wwebjs_cache) similarly to sessions
+  for dir_path in "$auth_dir" "$cache_dir"; do
+    if [ -d "$dir_path" ] && [ "$(ls -A "$dir_path" 2>/dev/null)" ]; then
+      local base_name
+      base_name=$(basename "$dir_path")
+      log "Detected existing auth/cache data at $dir_path"
+
+      # PRESERVE_AUTH=true will skip touching both auth and cache
+      if [ "${PRESERVE_AUTH:-false}" = "true" ]; then
+        log "PRESERVE_AUTH=true — preserving $base_name"
+        continue
+      fi
+
+      # Backup logic controlled by BACKUP_AUTH (default true)
+      if [ "${BACKUP_AUTH:-true}" != "false" ]; then
+        local ts
+        ts=$(date +%Y%m%d%H%M%S)
+        local backup_dir="${PROJECT_DIR}/backups/${base_name}-${ts}"
+        mkdir -p "$backup_dir"
+        log "Backing up $base_name to $backup_dir"
+
+        if command -v rsync >/dev/null 2>&1; then
+          if rsync -a --delete "$dir_path/" "$backup_dir/"; then
+            success "$base_name backed up to $backup_dir"
+          else
+            warning "rsync failed during $base_name backup — attempting fallback copy"
+            if cp -a "$dir_path/." "$backup_dir/"; then
+              success "$base_name backed up to $backup_dir (via cp)"
+            else
+              warning "$base_name backup failed — proceeding with cleanup (no backup available)"
+            fi
+          fi
+        else
+          if cp -a "$dir_path/." "$backup_dir/"; then
+            success "$base_name backed up to $backup_dir"
+          else
+            warning "$base_name backup failed — proceeding with cleanup (no backup available)"
+          fi
+        fi
+      else
+        warning "BACKUP_AUTH=false — not backing up $base_name. To preserve, set PRESERVE_AUTH=true"
+      fi
+    fi
+  done
+
   local dirs_to_remove=(
-    "${PROJECT_DIR}/.wwebjs_auth"
-    "${PROJECT_DIR}/.wwebjs_cache"
+    "$auth_dir"
+    "$cache_dir"
     "${PROJECT_DIR}/dist"
     "${PROJECT_DIR}/node_modules"
   )
 
   for dir in "${dirs_to_remove[@]}"; do
+    # Skip auth/cache removal if user asked to preserve auth
+    if [ "${PRESERVE_AUTH:-false}" = "true" ] && { [ "$dir" = "$auth_dir" ] || [ "$dir" = "$cache_dir" ]; }; then
+      log "Skipping removal of auth/cache due to PRESERVE_AUTH=true: $dir"
+      continue
+    fi
+
     if [ -d "$dir" ]; then
       log "Removing directory: $dir"
       rm -rf "$dir"
@@ -724,9 +883,14 @@ cleanup() {
   docker image prune -f || true
   
   if [ "${FORCE_CLEANUP:-false}" = "true" ]; then
-    warning "Removing unused volumes (data will be lost!)"
-    docker volume prune -f || true
-    docker system prune -f || true
+    # When running destructive pruning in staging/production require explicit confirmation
+    if ! confirm_destructive_action "Remove unused volumes and perform system prune (data loss possible)"; then
+      warning "Skipping destructive Docker prune due to missing confirmation"
+    else
+      warning "Removing unused volumes (data will be lost!)"
+      docker volume prune -f || true
+      docker system prune -f || true
+    fi
   fi
   
   success "Cleanup completed"
@@ -789,7 +953,28 @@ main() {
   # Determine target environment and pick appropriate .env file (default to .env)
   TARGET="${1:-menu}"
   echo "Target environment: $TARGET"
-  
+
+  # Parse remaining args for --force and --yes/-y to allow explicit destructive actions
+  FORCE_CLEAN="${FORCE_CLEAN:-false}"
+  YES_ALIAS="${YES_ALIAS:-false}"
+  for arg in "$@"; do
+    case "$arg" in
+      --force)
+        FORCE_CLEAN=true
+        ;;
+      --yes|-y)
+        FORCE_CLEAN=true
+        YES_ALIAS=true
+        ;;
+    esac
+  done
+  export FORCE_CLEAN
+  export YES_ALIAS
+
+  # Expose the chosen deployment target globally so helper functions can decide behavior
+  DEPLOY_TARGET="$TARGET"
+  export DEPLOY_TARGET
+
   case "$TARGET" in
     dev|development|menu)
       ENV_FILE="${PROJECT_DIR}/.env"
@@ -808,7 +993,7 @@ main() {
       ENV_FILE="${PROJECT_DIR}/.env"
       ;;
   esac
-  
+
   echo "Using env file: $ENV_FILE"
 
   cd "$PROJECT_DIR" || { echo "Failed to change to project directory"; exit 1; }
