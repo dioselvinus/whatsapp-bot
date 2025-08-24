@@ -23,6 +23,10 @@
     "docker:down": "docker-compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.production.yml -f docker-compose.chrome.override.yml down --remove-orphans 2>/dev/null || true",
     "docker:logs": "docker-compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.chrome.override.yml logs -f whatsapp-service",
     "docker:k6": "./scripts/ops/deploy.sh k6",
+    "bump": "./scripts/ops/bump-version.sh",
+    "bump:patch": "./scripts/ops/bump-version.sh patch",
+    "bump:minor": "./scripts/ops/bump-version.sh minor",
+    "bump:major": "./scripts/ops/bump-version.sh major",
     "docs:validate-openapi": "npx @redocly/openapi-cli validate docs/openapi.yaml",
     "docs:lint-md": "npx markdownlint-cli README.md \"docs/**/*.md\"",
     "docs:checks": "npm run docs:validate-openapi && npm run docs:lint-md"

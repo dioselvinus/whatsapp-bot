@@ -5,8 +5,15 @@ set -euo pipefail
 # Usage: ./scripts/ops/bump-version.sh <new-version|major|minor|patch> [--no-git] [--dry-run|-n] [--source <file>] [--no-auto-sync] [--no-dates] [--add-missing]
 # Updates: package.json, Dockerfile LABEL version entries, .env.example VERSION line
 
-PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_DIR"
+
+# Ensure we're at the repository root where package.json lives; fail fast with a helpful message
+if [ ! -f "$PROJECT_DIR/package.json" ]; then
+  echo "Error: package.json not found in project root ($PROJECT_DIR). Are you running the script from the repository?"
+  echo "Current working directory: $(pwd)"
+  exit 1
+fi
 
 usage() {
   echo "Usage: $0 <new-version|major|minor|patch> [--no-git] [--dry-run|-n] [--source <file>] [--no-auto-sync] [--no-dates] [--add-missing]"
@@ -42,16 +49,52 @@ for _arg in "$@"; do
 done
 
 # Capture --source <file> if provided
-for i in "$(seq 1 $#)"; do
-  eval "p=\${$i}"
-  if [ "$p" = "--source" ]; then
-    j=$((i+1))
-    eval "SOURCE_FILE=\${$j}"
-    break
-  fi
-done
+# Use bash indirect expansion to safely read positional parameters
+# This avoids word-splitting issues and works correctly under bash
+if [ -n "${BASH_VERSION:-}" ]; then
+ for ((i=1; i<=${#@}; i++)); do
+   p="${!i}"
+   if [ "$p" = "--source" ]; then
+     j=$((i+1))
+     SOURCE_FILE="${!j}"
+     break
+   fi
+ done
+else
+ # Fallback for POSIX shells (word-splitting version)
+ idx=1
+ for p in "$@"; do
+   if [ "$p" = "--source" ]; then
+     # next positional parameter is the source file (if present)
+     shift $idx || true
+     SOURCE_FILE="$1" || true
+     break
+   fi
+   idx=$((idx+1))
+ done
+fi
 
 export DRY_RUN
+
+# Helper to run a command or echo it when in dry-run mode
+run_or_echo() {
+  # If DRY_RUN is true, just print the command
+  if [ "${DRY_RUN:-false}" = "true" ]; then
+    echo "DRY-RUN: $*"
+    return 0
+  fi
+
+  # Print the command for visibility
+  echo "+ $*"
+
+  # If a single string arg is passed, run via sh -c to preserve quoting
+  if [ "$#" -eq 1 ]; then
+    sh -c "$1"
+  else
+    # Otherwise execute the command directly
+    "$@"
+  fi
+}
 
 # Get current version from package.json (initial source of truth)
 PACKAGE_JSON_VERSION=$(node -e "console.log(require('./package.json').version)")
@@ -123,13 +166,7 @@ fi
 echo "Bumping version: $CURRENT_VERSION -> $NEW_VERSION"
 
 # Update package.json using Node to preserve formatting
-run_or_echo node -e "
-const fs=require('fs');
-const p='./package.json';
-const obj=JSON.parse(fs.readFileSync(p,'utf8'));
-obj.version=process.argv[1];
-fs.writeFileSync(p, JSON.stringify(obj,null,2)+"\n");
-" "$NEW_VERSION"
+run_or_echo node -e "const fs=require('fs');const p='./package.json';const obj=JSON.parse(fs.readFileSync(p,'utf8'));obj.version=process.argv[1];fs.writeFileSync(p, JSON.stringify(obj,null,2)+String.fromCharCode(10));" "$NEW_VERSION"
 
 echo "Updated package.json"
 
@@ -261,7 +298,7 @@ if [ -f "$LOCK_FILE" ]; then
     if [ "${UPDATE_LOCKFILE}" = "false" ]; then
       echo "--no-lockfile provided or UPDATE_LOCKFILE=false; skipping npm lockfile regeneration. Performing minimal version patch if possible."
       # Best-effort: patch version field to keep semver consistent
-      run_or_echo node -e "const fs=require('fs');const p='./package-lock.json';let o=JSON.parse(fs.readFileSync(p));o.version=process.argv[1];fs.writeFileSync(p, JSON.stringify(o,null,2)+\"\n\");" "$NEW_VERSION"
+      run_or_echo node -e "const fs=require('fs');const p='./package-lock.json';let o=JSON.parse(fs.readFileSync(p));o.version=process.argv[1];fs.writeFileSync(p, JSON.stringify(o,null,2)+String.fromCharCode(10));" "$NEW_VERSION"
       if command -v git >/dev/null 2>&1 && [ -d .git ]; then
         run_or_echo git add package-lock.json || true
       fi
@@ -320,7 +357,7 @@ if [ -f "$LOCK_FILE" ]; then
           fi
         else
           echo "Failed to update package-lock.json via npm in context; attempting best-effort patch"
-          run_or_echo node -e "const fs=require('fs');const p='./package-lock.json';let o=JSON.parse(fs.readFileSync(p));o.version=process.argv[1];fs.writeFileSync(p, JSON.stringify(o,null,2)+\"\n\");" "$NEW_VERSION"
+          run_or_echo node -e "const fs=require('fs');const p='./package-lock.json';let o=JSON.parse(fs.readFileSync(p));o.version=process.argv[1];fs.writeFileSync(p, JSON.stringify(o,null,2)+String.fromCharCode(10));" "$NEW_VERSION"
           echo "Patched package-lock.json version field"
           if command -v git >/dev/null 2>&1 && [ -d .git ]; then
             run_or_echo git add package-lock.json || true
@@ -337,8 +374,8 @@ fi
 DOCKERFILE="$PROJECT_DIR/Dockerfile"
 if [ -f "$DOCKERFILE" ]; then
   # Replace version="..." occurrences on LABEL lines
-  run_or_echo sed -i.bak -E "s/(version=\")([^"]+)(\")/\1${NEW_VERSION}\3/g" "$DOCKERFILE" || true
-  run_or_echo sed -i.bak -E "s/(org.opencontainers.image.version=\")([^"]+)(\")/\1${NEW_VERSION}\3/g" "$DOCKERFILE" || true
+  run_or_echo sed -i.bak -E "s/(version=\")([^\"]+)(\")/\1${NEW_VERSION}\3/g" "$DOCKERFILE" || true
+  run_or_echo sed -i.bak -E "s/(org.opencontainers.image.version=\")([^\"]+)(\")/\1${NEW_VERSION}\3/g" "$DOCKERFILE" || true
   run_or_echo rm -f "$DOCKERFILE.bak" || true
   echo "Updated Dockerfile labels"
 fi
@@ -386,6 +423,11 @@ update_timestamps() {
       FILE_LIST=$(git ls-files -m || true)
     fi
 
+    # If ADD_MISSING is true and no staged/modified files, search all tracked docs
+    if [ "$ADD_MISSING" = "true" ] && [ -z "$FILE_LIST" ]; then
+      FILE_LIST=$(git ls-files | grep -E "(README|\.md$|\.rst$|\.adoc$|docs/|\.html$|\.yml$|\.yaml$|\.toml$|\.json$)" || true)
+    fi
+
     # Filter file list for documentation-like files
     while IFS= read -r f; do
       case "$f" in
@@ -396,7 +438,13 @@ update_timestamps() {
     done <<<"$FILE_LIST"
   else
     # Not a git repo: search the tree (limited depth)
-    mapfile -t TARGET_FILES < <(find . -maxdepth 3 -type f \( -iname "README*" -o -iname "*.md" -o -iname "*.rst" -o -iname "*.adoc" -o -iname "*.html" -o -iname "*.yml" -o -iname "*.yaml" -o -iname "*.toml" -o -iname "*.json" \) -path "./node_modules" -prune -false -o -print 2>/dev/null || true)
+    TMP_DOCS_FILE="/tmp/.bump_docs_$$"
+    eval "find . -maxdepth 3 -type f \( -iname \"README*\" -o -iname \"*.md\" -o -iname \"*.rst\" -o -iname \"*.adoc\" -o -iname \"*.html\" -o -iname \"*.yml\" -o -iname \"*.yaml\" -o -iname \"*.toml\" -o -iname \"*.json\" \) -path \"./node_modules\" -prune -false -o -print" 2>/dev/null > "$TMP_DOCS_FILE" || true
+    TARGET_FILES=()
+    while IFS= read -r _f; do
+      TARGET_FILES+=("$_f")
+    done < "$TMP_DOCS_FILE"
+    rm -f "$TMP_DOCS_FILE" || true
   fi
 
   if [ ${#TARGET_FILES[@]} -eq 0 ]; then
@@ -405,9 +453,18 @@ update_timestamps() {
   fi
 
   for f in "${TARGET_FILES[@]}"; do
-    # Skip binary files
-    if file --brief --mime-type "$f" | grep -qv "text/"; then
-      continue
+    # Skip binary files (use simple extension check if file command not available)
+    if command -v file >/dev/null 2>&1; then
+      if file --brief --mime-type "$f" | grep -qv "text/"; then
+        continue
+      fi
+    else
+      # Fallback: skip files with common binary extensions
+      case "${f##*.}" in
+        jpg|jpeg|png|gif|bmp|ico|pdf|zip|tar|gz|bz2|xz|exe|dll|so|a|o|bin|img)
+          continue
+          ;;
+      esac
     fi
 
     changed=false
@@ -452,8 +509,8 @@ update_timestamps() {
 
     # 5) TOML or inline key replacements (last_updated = "..." or date = "...")
     if grep -qiE "last_updated\s*=|\bdate\s*=" "$f" 2>/dev/null; then
-      sed -i.bak -E "s/(last_updated\s*=\s*")[^"]*("\s*)/\1$TODAY\2/I" "$f" || true
-      sed -i.bak -E "s/(date\s*=\s*")[^"]*("\s*)/\1$TODAY\2/I" "$f" || true
+      sed -i.bak -E "s/(last_updated\s*=\s*\")[^\"]*(\"\s*)/\1$TODAY\2/I" "$f" || true
+      sed -i.bak -E "s/(date\s*=\s*\")[^\"]*(\"\s*)/\1$TODAY\2/I" "$f" || true
       run_or_echo rm -f "$f.bak" || true
       echo "Updated TOML/inline date keys in $f"
       changed=true
@@ -461,8 +518,8 @@ update_timestamps() {
 
     # 6) JSON key replacements: "last_updated": "..." or "updated": "..."
     if grep -qiE '"last_updated"\s*:|"updated"\s*:' "$f" 2>/dev/null; then
-      sed -i.bak -E "s/(\"last_updated\"\s*:\s*\")[^"]*(\")/\1$TODAY\2/I" "$f" || true
-      sed -i.bak -E "s/(\"updated\"\s*:\s*\")[^"]*(\")/\1$TODAY\2/I" "$f" || true
+      sed -i.bak -E "s/(\"last_updated\"\s*:\s*\")[^\"]*(\")/ \1$TODAY\2/I" "$f" || true
+      sed -i.bak -E "s/(\"updated\"\s*:\s*\")[^\"]*(\")/ \1$TODAY\2/I" "$f" || true
       run_or_echo rm -f "$f.bak" || true
       echo "Updated JSON date keys in $f"
       changed=true
@@ -478,7 +535,7 @@ update_timestamps() {
 
     # 8) HTML meta tag: <meta name="last-updated" content="...">
     if grep -qi "meta name=\"last-updated\"" "$f" 2>/dev/null; then
-      sed -i.bak -E "s/(<meta[^>]*name=\"last-updated\"[^>]*content=\")[^"]*(\"[^>]*>)/\1$TODAY\2/I" "$f" || true
+      sed -i.bak -E "s/(<meta[^>]*name=\"last-updated\"[^>]*content=\")[^\"]*(\"|[^>]*>)/\1$TODAY\2/I" "$f" || true
       run_or_echo rm -f "$f.bak" || true
       echo "Updated HTML meta in $f"
       changed=true
@@ -597,8 +654,14 @@ synchronize_version_across_files() {
   # Exclude heavy directories
   EXCLUDE='-path ./node_modules -prune -o -path ./.git -prune -o -path ./dist -prune -o -path ./backups -prune -o'
 
-  # File patterns to scan
-  mapfile -t CANDIDATES < <(eval "find . $EXCLUDE -type f \( -name 'Dockerfile' -o -name 'docker-compose*.yml' -o -name 'package-lock.json' -o -iname '*.md' -o -iname '*.markdown' -o -iname '*.yml' -o -iname '*.yaml' -o -iname '*.json' -o -path './.github/*' -o -path './docs/*' -o -path './charts/*' -o -path './helm/*' -o -path './scripts/*' -o -name '.env*' \) -print" 2>/dev/null || true)
+  # File patterns to scan (portable: write find output to a temp file then read it)
+  TMP_CANDIDATES_FILE="/tmp/.bump_candidates_$$"
+  eval "find . $EXCLUDE -type f \( -name 'Dockerfile' -o -name 'docker-compose*.yml' -o -name 'package-lock.json' -o -iname '*.md' -o -iname '*.markdown' -o -iname '*.yml' -o -iname '*.yaml' -o -iname '*.json' -o -path './.github/*' -o -path './docs/*' -o -path './charts/*' -o -path './helm/*' -o -path './scripts/*' -o -name '.env*' \) -print" 2>/dev/null > "$TMP_CANDIDATES_FILE" || true
+  CANDIDATES=()
+  while IFS= read -r _f; do
+    CANDIDATES+=("$_f")
+  done < "$TMP_CANDIDATES_FILE"
+  rm -f "$TMP_CANDIDATES_FILE" || true
 
   if [ ${#CANDIDATES[@]} -eq 0 ]; then
     echo "No candidate files found to update"
@@ -607,9 +670,18 @@ synchronize_version_across_files() {
 
   local replaced=0
   for f in "${CANDIDATES[@]}"; do
-    # Skip binary files
-    if file --brief --mime-type "$f" | grep -qv "text/"; then
-      continue
+    # Skip binary files (use simple extension check if file command not available)
+    if command -v file >/dev/null 2>&1; then
+      if file --brief --mime-type "$f" | grep -qv "text/"; then
+        continue
+      fi
+    else
+      # Fallback: skip files with common binary extensions
+      case "${f##*.}" in
+        jpg|jpeg|png|gif|bmp|ico|pdf|zip|tar|gz|bz2|xz|exe|dll|so|a|o|bin|img)
+          continue
+          ;;
+      esac
     fi
 
     # Only replace exact semver occurrences to avoid accidental changes inside dependency ranges
@@ -656,4 +728,4 @@ if [ "${DRY_RUN:-false}" = "true" ]; then
   done
 fi
 
-echo "Done."
+echo "Done." 

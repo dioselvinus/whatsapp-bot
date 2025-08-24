@@ -55,7 +55,7 @@ FROM base AS dependencies
 COPY package.json package-lock.json* ./
 
 # Install all dependencies (dev + prod for flexibility)
-RUN npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
+RUN npm install --include=dev --legacy-peer_deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force
 
 # ============================================================================
@@ -84,6 +84,13 @@ ENV NODE_ENV=development \
     DEBUG=whatsapp:* \
     # Enable debugging
     NODE_OPTIONS="--inspect=0.0.0.0:9229"
+
+# Ensure npm and bash are available in the development image (some alpine variants may not expose them to non-root users)
+# Install npm and bash package managers if missing and ensure /usr/local/bin is in PATH
+RUN apk add --no-cache npm bash || true && \
+    if [ -x "/usr/local/bin/npm" ]; then echo "npm available at /usr/local/bin/npm"; else ln -s "$(which npm || true)" /usr/local/bin/npm || true; fi && \
+    if [ -x "/bin/bash" ]; then echo "bash available at /bin/bash"; fi
+ENV PATH="/usr/local/bin:$PATH"
 
 # Copy source code
 COPY --chown=whatsapp:nodejs . .
