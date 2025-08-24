@@ -9,6 +9,7 @@
     "dev": "nodemon --watch src --ext ts src/index.ts",
     "dev:debug": "ts-node-dev --inspect --respawn --transpile-only src/index.ts",
     "start": "node dist/index.js",
+    "test": "jest --ci",
     "lint": "eslint src/**/*.ts",
     "lint:fix": "eslint src/**/*.ts --fix",
     "lint:format": "prettier --write \"src/**/*.{ts,js,json}\"",
@@ -17,6 +18,11 @@
     "audit:fix": "npm audit fix",
     "deps:audit": "depcheck && npx ts-prune",
     "quality:check": "npm run lint && npm run type-check",
+    "docker:dev": "./scripts/ops/deploy.sh dev --yes",
+    "docker:prod": "./scripts/ops/deploy.sh prod --yes",
+    "docker:down": "docker-compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.production.yml -f docker-compose.chrome.override.yml down --remove-orphans 2>/dev/null || true",
+    "docker:logs": "docker-compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.chrome.override.yml logs -f whatsapp-service",
+    "docker:k6": "./scripts/ops/deploy.sh k6",
     "docs:validate-openapi": "npx @redocly/openapi-cli validate docs/openapi.yaml",
     "docs:lint-md": "npx markdownlint-cli README.md \"docs/**/*.md\"",
     "docs:checks": "npm run docs:validate-openapi && npm run docs:lint-md"
@@ -48,8 +54,8 @@
     "swagger-ui-express": "^5.0.1",
     "uuid": "^9.0.1",
     "whatsapp-web.js": "^1.31.0",
-    "winston": "^3.11.0",
-    "wwebjs-mongo": "^1.1.0"
+    "wwebjs-mongo": "^1.1.0",
+    "winston": "^3.11.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.31.0",

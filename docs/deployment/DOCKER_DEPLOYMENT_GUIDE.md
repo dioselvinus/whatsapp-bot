@@ -1,6 +1,6 @@
 # 🐳 Docker Deployment Guide
 
-This guide provides instructions for running the service with Docker for development, staging, and production environments.
+This guide provides instructions for running the service with Docker for development, staging, and production environments using the `deploy.sh` script.
 
 ---
 
@@ -12,43 +12,14 @@ This guide provides instructions for running the service with Docker for develop
 
 ---
 
-## 🚀 Quick Start with npm Scripts
+## 🚀 Deployment with `deploy.sh`
 
-The easiest way to manage the Docker environment is with the provided npm scripts.
-
-### Development
-
-```bash
-# Build and run the development environment with hot-reloading
-npm run docker:dev
-
-# View real-time logs
-npm run docker:logs
-
-# Stop and remove containers
-npm run docker:down
-```
-
-### Production
-
-```bash
-# Build and run the production-optimized environment
-npm run docker:prod
-
-# Stop and remove containers
-npm run docker:down
-```
-
----
-
-## 🛠️ Manual Deployment with `deploy.sh`
-
-For more control over the deployment process, use the `scripts/ops/deploy.sh` script.
+The `scripts/ops/deploy.sh` script is the primary tool for managing the application lifecycle. It handles environment setup, container builds, deployment, and other operational tasks.
 
 ### Usage
 
 ```bash
-# Show the interactive menu
+# Show the interactive menu for guided actions
 ./scripts/ops/deploy.sh
 
 # Deploy a specific environment directly
@@ -56,19 +27,48 @@ For more control over the deployment process, use the `scripts/ops/deploy.sh` sc
 ./scripts/ops/deploy.sh staging
 ./scripts/ops/deploy.sh prod
 
-# Other commands
-./scripts/ops/deploy.sh update      # Pull latest images and restart
-./scripts/ops/deploy.sh cleanup     # Stop and remove all resources
+# Force a clean deployment (removes old data)
+./scripts/ops/deploy.sh dev --force --yes
+
+# Other useful commands
+./scripts/ops/deploy.sh update      # Pull latest images and restart services
+./scripts/ops/deploy.sh cleanup     # Stop and remove all Docker resources
+./scripts/ops/deploy.sh logs        # View real-time logs for the service
 ./scripts/ops/health-check.sh # Run a comprehensive health check
+```
+
+### NPM Scripts
+
+For convenience, `package.json` includes scripts that wrap `deploy.sh`:
+
+```bash
+# Build and run the development environment
+npm run docker:dev
+
+# Build and run the production environment
+npm run docker:prod
+
+# View real-time logs
+npm run docker:logs
+
+# Stop and remove containers
+npm run docker:down
+
+# Run k6 performance tests
+npm run docker:k6 -- all
 ```
 
 ---
 
-## ⚙️ Environment Configuration
+## ⚙️ Environment Configuration & Strategy
 
-- **`.env`**: Used for development and as a base for other environments.
-- **`.env.production`**: Production-specific overrides.
-- **Secrets**: For production, it's recommended to use Docker secrets. Mount them to `/run/secrets/` inside the container as shown in `docker-compose.production.yml`.
+- **`.env`**: Used for the `dev` environment.
+- **`.env.production`**: Used for the `prod` environment.
+- **Deployment Strategy**:
+  - **Development (`dev`)**: Uses a separate `chrome` sidecar container for Puppeteer. This allows for very fast hot-reloading of the application code without rebuilding the entire Chrome dependency each time.
+  - **Production (`prod`)**: Builds a single, self-contained application image with Chrome included. This simplifies deployment and ensures the production artifact is immutable and robust.
+
+The `deploy.sh` script automatically handles which Docker Compose files to use and what build arguments to pass based on the target environment.
 
 ---
 
@@ -77,11 +77,8 @@ For more control over the deployment process, use the `scripts/ops/deploy.sh` sc
 The service includes a robust health check system.
 
 - **Liveness Probe**: `GET /api/v1/health`
-  - A lightweight check to see if the service is running.
 - **Readiness Probe**: `GET /api/v1/health/ready`
-  - Checks if the service is ready to accept traffic (e.g., database connected).
-- **Comprehensive Check**:
-  - The `scripts/ops/health-check.sh` script runs a full suite of checks on the container, API, database, and system resources.
+- **Comprehensive Check**: The `scripts/ops/health-check.sh` script runs a full suite of checks.
 
 ---
 
@@ -89,75 +86,13 @@ The service includes a robust health check system.
 
 - **View Logs**:
   ```bash
-  docker-compose logs -f whatsapp-service
+  ./scripts/ops/deploy.sh logs
   ```
-- **Validate Configuration**:
+- **Validate Docker Compose Configuration**:
   ```bash
-  docker-compose config
+  docker-compose -f docker-compose.yml -f docker-compose.override.yml config
   ```
 - **Access a Running Container**:
   ```bash
   docker-compose exec whatsapp-service sh
-  ```
-
----
-
-## 🎯 Recommended Production: Chrome Sidecar
-
-To minimize application image size in production, run Chrome/Chromium as a separate sidecar container instead of bundling it into the app image.
-
-- Use the provided `docker-compose.chrome.override.yml` to add a `chrome` sidecar (based on `zenika/alpine-chrome`).
-- Start production with the sidecar override:
-
-```bash
-# Production with sidecar
-docker-compose -f docker-compose.yml -f docker-compose.production.yml -f docker-compose.chrome.override.yml up -d --build
-```
-
-Notes:
-- The app should be configured to connect to the sidecar using the env vars `CHROME_HOST` and `CHROME_PORT` or `PUPPETEER_WS_ENDPOINT`.
-- The compose sidecar defaults to not exposing the Chrome debug port to the host for safety; set `CHROME_EXPOSE_PORT=9222` in your environment if you need host access.
-- The sidecar has memory and CPU limits configured in `docker-compose.chrome.override.yml`. Adjust as needed for your workload.
-
-## 🧰 CI Recommendations
-
-- Build production images without Chromium (default). The deployment script automatically passes `--build-arg INCLUDE_CHROME=false` for production.
-- For integration tests in CI that require a browser, bring up the chrome sidecar in the CI job and run tests against it. Example (GitHub Actions snippet):
-
-```yaml
-# Example: run integration tests using chrome sidecar
-jobs:
-  test-integration:
-    runs-on: ubuntu-latest
-    services:
-      docker:
-        image: docker:20.10-dind
-        options: --privileged
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Docker Compose
-        run: |
-          docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.chrome.override.yml up -d --build
-      - name: Run integration tests
-        run: |
-          # Wait for services to be healthy (adjust as needed)
-          sleep 10
-          npm run test:integration
-```
-
-## 🔐 Safety & Operational Notes
-
-- To prevent accidental modifications inside a live container, the deploy and bump scripts default to refusing `exec` into running containers unless `EXEC_SAFE_MODE=true` or `--yes` is passed.
-- If you need to run npm commands in the running service (e.g., when node is only available inside the image), use the bump script with `BUMP_IN_COMPOSE=true` and `COMPOSE_SERVICE=whatsapp-service`. Prefer `exec` when the container is running (safer for mounted `node_modules`).
-
-## ✅ Summary of Key Commands
-
-- Dry-run bump inside compose (prefer exec):
-  ```bash
-  BUMP_IN_COMPOSE=true COMPOSE_SERVICE=whatsapp-service ./scripts/ops/bump-version.sh patch --dry-run
-  ```
-
-- Production deploy with chrome sidecar:
-  ```bash
-  docker-compose -f docker-compose.yml -f docker-compose.production.yml -f docker-compose.chrome.override.yml up -d --build
   ```

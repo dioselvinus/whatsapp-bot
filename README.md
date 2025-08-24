@@ -19,6 +19,7 @@
 - **🔗 Webhooks**: Real-time notifications for message status and session events.
 - **🐳 Dockerized**: Optimized for development, staging, and production environments with Docker.
 - **⚙️ Configurable**: Easily configure the service using environment variables.
+- **🚀 Performance Testing**: Integrated k6 performance tests for load, stress, and spike testing.
 
 ## 🚀 Quick Start
 
@@ -43,28 +44,32 @@ Now, open `.env` and customize the settings, especially `MONGODB_URI`, `SERVICE_
 
 ### 2. Run with Docker (Recommended)
 
-This is the easiest way to get started for any environment.
+This is the easiest way to get started for any environment. Use the provided `deploy.sh` script for streamlined management.
 
 - **Development**:
   ```bash
   # Starts services with hot-reloading and debug ports enabled
-  docker-compose -f docker-compose.yml -f docker-compose.override.yml up -d --build
+  ./scripts/ops/deploy.sh dev --yes
   ```
 
 - **Production**:
   ```bash
   # Builds and runs optimized production images
-  docker-compose -f docker-compose.yml -f docker-compose.production.yml up -d --build
+  ./scripts/ops/deploy.sh prod --yes
   ```
 
 To view logs:
 ```bash
+# Using the script
+./scripts/ops/deploy.sh logs
+
+# Or with docker-compose directly
 docker-compose logs -f
 ```
 
 To stop services:
 ```bash
-docker-compose down
+./scripts/ops/deploy.sh cleanup
 ```
 
 ### 3. Local Development (Without Docker)
@@ -79,70 +84,38 @@ npm run dev
 
 ## 🧪 Running Tests
 
+### Unit & Integration Tests
+
 Tests are run using Jest. Ensure you have installed `devDependencies`.
 
 ```bash
-# Run tests in watch mode
-npx jest --watch
-
 # Run all tests for CI/CD
-npx jest --ci
+npm test
 ```
 
-## 🧭 Running with a Chrome sidecar (recommended for production)
+### Performance Tests
 
-To keep the application image small in production, run Chrome/Chromium as a separate sidecar container. This lets the app image avoid installing the heavy browser dependencies and keeps image sizes <200MB.
-
-Example Docker Compose override (see `docker-compose.chrome.override.yml`):
-
-```yaml
-services:
-  chrome:
-    image: zenika/alpine-chrome:latest
-    command: >
-      --no-sandbox --disable-dev-shm-usage --disable-gpu
-      --remote-debugging-address=0.0.0.0 --remote-debugging-port=9222
-    shm_size: 1gb
-    restart: unless-stopped
-    networks:
-      - appnet
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:9222/json/version"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-  whatsapp-service:
-    environment:
-      CHROME_HOST: chrome
-      CHROME_PORT: 9222
-    depends_on:
-      - chrome
-    networks:
-      - appnet
-
-networks:
-  appnet:
-    driver: bridge
-```
-
-Notes:
-- In your application configuration use `PUPPETEER_WS_ENDPOINT` or connect via `puppeteer.connect({ browserWSEndpoint })` to the sidecar's debugging endpoint (ws://chrome:9222).
-- Use `docker-compose -f docker-compose.yml -f docker-compose.production.yml -f docker-compose.chrome.override.yml up -d --build` to start the production services with the sidecar.
-
-### Bumping versions and updating lockfiles inside compose
-
-If your runtime is only available inside the container (Node/npm installed in the image), run the bump script inside the compose service:
+Performance tests are run using k6. The service must be running.
 
 ```bash
-# Dry-run inside compose, prefer exec when container is running
-BUMP_IN_COMPOSE=true COMPOSE_SERVICE=whatsapp-service ./scripts/ops/bump-version.sh patch --dry-run
+# Run all performance tests (load, stress, spike)
+./scripts/ops/deploy.sh k6 all
 
-# Actual run updating package-lock.json
-BUMP_IN_COMPOSE=true COMPOSE_SERVICE=whatsapp-service ./scripts/ops/bump-version.sh minor --update-lockfile
+# Run a specific test
+./scripts/ops/deploy.sh k6 load
+
+# Export results to JSON
+./scripts/ops/deploy.sh k6 load --out-json
 ```
 
-To allow exec into running containers without prompt, set `EXEC_SAFE_MODE=true` in your environment or pass `--yes` to the script. Use `--force-node-modules` if you understand the ramifications of missing node_modules.
+## 🧭 Deployment Strategy
+
+The project uses a flexible deployment strategy managed by `scripts/ops/deploy.sh`.
+
+- **Development (`dev`)**: Uses `docker-compose.override.yml` and `docker-compose.chrome.override.yml`. It runs a separate Chrome container for Puppeteer to enable faster application rebuilds.
+- **Production (`prod`)**: Uses `docker-compose.production.yml`. It builds a self-contained application image with Chrome baked in for simpler, more robust deployments.
+
+The `deploy.sh` script automatically selects the correct Docker Compose files and build arguments based on the target environment.
 
 ## 🛠️ Project Structure
 
@@ -158,6 +131,7 @@ The project follows a modular structure designed for clarity and scalability.
 - `src/types/`: Internal domain types and interfaces.
 - `src/utils/`: Shared utilities like logging and validation.
 - `src/config/`: Application configuration management.
+- `k6/`: k6 performance test scripts and configuration.
 
 ## 📚 Further Documentation
 
