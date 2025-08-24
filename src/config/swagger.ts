@@ -114,7 +114,7 @@ export function setupSwagger(app: Application): void {
       const yamlString = yaml.dump(openApiSpec);
       res.setHeader('Content-Type', 'text/yaml');
       res.send(yamlString);
-    } catch (error) {
+    } catch {
       res.status(500).json({ error: 'Failed to convert spec to YAML' });
     }
   });

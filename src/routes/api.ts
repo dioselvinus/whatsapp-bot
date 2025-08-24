@@ -32,7 +32,7 @@ router.get('/health/ready', async (_req: Request, res: Response) => {
     const info = await dbMgr.getHealthInfo();
     const ok = info && info.status === 'connected';
     return res.status(ok ? 200 : 503).json({ success: ok, data: info });
-  } catch (err) {
+  } catch {
     return res.status(503).json({ success: false, error: 'readiness check failed' });
   }
 });
@@ -55,7 +55,7 @@ const getRequireApiKey = async (): Promise<((req: Request, res: Response, next: 
       return _cachedRequireApiKey;
     }
     return null;
-  } catch (err) {
+  } catch {
     // If import fails, return null so caller can handle the error
     return null;
   }

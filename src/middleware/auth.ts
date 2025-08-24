@@ -27,7 +27,7 @@ function loadKeyHashes(): Buffer[] {
         const v = line.trim();
         if (v) keys.push(v);
       });
-    } catch (err) {
+    } catch {
       // Defer logging to caller; swallow here so middleware can report properly
     }
   }
@@ -130,7 +130,7 @@ export const requireApiKey = async (req: Request, res: Response, next: NextFunct
           matched = true;
           break;
         }
-      } catch (e) {
+      } catch {
         // timingSafeEqual throws if buffers differ in length; ignore and continue
       }
     }
@@ -151,7 +151,7 @@ export const requireApiKey = async (req: Request, res: Response, next: NextFunct
     try {
       const { Logger } = await import('../utils/logger');
       Logger.getInstance().error('requireApiKey middleware failed', err as Error);
-    } catch (e) {
+    } catch {
       // eslint-disable-next-line no-console
       console.error('requireApiKey middleware error and logger unavailable', err);
     }

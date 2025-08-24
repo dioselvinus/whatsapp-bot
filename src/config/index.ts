@@ -306,7 +306,7 @@ const readSecretFromFile = (filePath?: string | undefined): string | undefined =
     if (fs.existsSync(filePath)) {
       return fs.readFileSync(filePath, 'utf8').trim();
     }
-  } catch (err) {
+  } catch {
     // ignore and fall back to environment variable
   }
   return undefined;
