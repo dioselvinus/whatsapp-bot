@@ -8,18 +8,26 @@ services:
     restart: unless-stopped
     ports:
       - "27017:27017"  # Expose for development tools
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
-      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME}
+    # Disable authentication for development simplicity
+    # environment:
+    #   MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+    #   MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+    #   MONGO_INITDB_DATABASE: ${MONGO_DB_NAME}
 
   # WhatsApp Service Development Configuration
   whatsapp-service:
     build:
+      context: .
+      dockerfile: Dockerfile
       target: development  # Use development stage
+      args:
+        - INCLUDE_CHROME=false # For development, connect to the external chrome service
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      # Connect to the external chrome container instead of launching a local one
+      - PUPPETEER_BROWSER_WSE_ENDPOINT=ws://chrome:9222
     ports:
       - "${SERVICE_PORT:-3000}:3000"
       - "9229:9229"   # Debug port for Node.js inspection
@@ -34,10 +42,4 @@ services:
     # Ensure mounted directories are writable by the non-root user before starting
     # This avoids requiring manual host chown and helps RemoteAuth persist state.
     # We keep this lightweight so no image rebuild is necessary.
-    shm_size: 512m
-    dns:
-      - 8.8.8.8
-      - 8.8.4.4
-    environment:
-      - PUPPETEER_ARGS=--no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage,--disable-gpu,--window-size=1280,720
-    command: ["sh", "-c", "chown -R 1001:1001 /app/.wwebjs_auth /app/.wwebjs_cache /app/logs || true; npm run dev"]
+    command: ["npm", "run", "dev"]

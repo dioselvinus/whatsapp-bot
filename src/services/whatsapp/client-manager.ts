@@ -94,7 +94,7 @@ export class ClientManager {
         // If the authDir is not writable, disable periodic backup to disk to
         // avoid 'EROFS: read-only file system' errors coming from the
         // library attempting to write a zip file into the container's cwd.
-        ...(authDirWritable ? { backupSyncIntervalMs: 300000 } : {})
+        backupSyncIntervalMs: authDirWritable ? 300000 : -1
       }) :
       new LocalAuth({
         clientId: sessionId,

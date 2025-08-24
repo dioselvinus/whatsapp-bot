@@ -32,21 +32,18 @@ RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
 # Configure Puppeteer to use system Chromium when present
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
-    XDG_CONFIG_HOME=/tmp/.chromium_config \
-    XDG_CACHE_HOME=/tmp/.chromium_cache
+    XDG_CONFIG_HOME=/home/whatsapp/.config \
+    XDG_CACHE_HOME=/home/whatsapp/.cache
 
 # Create non-root user for security
 RUN addgroup -g 1001 -S nodejs && \
-    adduser -S whatsapp -u 1001 -G nodejs && \
-    mkdir -p $XDG_CONFIG_HOME $XDG_CACHE_HOME && \
-    chown -R whatsapp:nodejs $XDG_CONFIG_HOME $XDG_CACHE_HOME
+    adduser -S whatsapp -u 1001 -G nodejs -h /home/whatsapp && \
+    mkdir -p $XDG_CONFIG_HOME $XDG_CACHE_HOME /app && \
+    chown -R whatsapp:nodejs $XDG_CONFIG_HOME $XDG_CACHE_HOME /app
 
 WORKDIR /app
 
-# Ensure a consistent chromium executable path exists. Some base images provide
-# /usr/bin/chromium-browser, others /usr/bin/chromium. Create a symlink from
-# one to the other, but only if the target doesn't already exist, to avoid
-# creating a circular symlink (which causes spawn ELOOP).
+# Ensure a consistent chromium executable path exists.
 RUN if [ ! -L /usr/bin/chromium-browser ]; then ln -sf /usr/bin/chromium /usr/bin/chromium-browser; fi
 
 # ============================================================================
@@ -58,7 +55,6 @@ FROM base AS dependencies
 COPY package.json package-lock.json* ./
 
 # Install all dependencies (dev + prod for flexibility)
-# Use npm install here to allow development updates; production stage will use `npm ci`.
 RUN npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force
 
@@ -71,7 +67,7 @@ FROM dependencies AS builder
 ENV NODE_ENV=production
 
 # Copy source code
-COPY . .
+COPY --chown=whatsapp:nodejs . .
 
 # Build TypeScript application
 RUN npm run build && \
@@ -89,17 +85,17 @@ ENV NODE_ENV=development \
     # Enable debugging
     NODE_OPTIONS="--inspect=0.0.0.0:9229"
 
-# Copy source code (set ownership to non-root user to avoid an expensive recursive chown later)
+# Copy source code
 COPY --chown=whatsapp:nodejs . .
 
-# Create development directories (only chown the directories we created; avoid `chown -R /app`)
+# Create development directories
 RUN mkdir -p \
     .wwebjs_auth \
     .wwebjs_cache \
     logs \
     tmp \
     uploads \
-    && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads || true
+    && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads
 
 # Install su-exec to allow privilege drop in entrypoint
 RUN apk add --no-cache su-exec
@@ -110,13 +106,13 @@ USER whatsapp
 # Expose application and debug ports
 EXPOSE 3000 9229
 
-# Development health check (simpler for faster feedback)
+# Development health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD curl -f http://localhost:3000/api/v1/health || exit 1
 
-# Use dumb-init for proper signal handling, and our entrypoint to setup mounts
+# Use dumb-init for proper signal handling and our entrypoint to setup mounts
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-ENTRYPOINT ["dumb-init", "--", "sh", "/usr/local/bin/docker-entrypoint.sh"]
+ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/docker-entrypoint.sh"]
 
 # Start with ts-node-dev for hot reloading
 CMD ["npm", "run", "dev"]
@@ -128,6 +124,7 @@ FROM base AS production
 
 # Install additional production tools
 RUN apk add --no-cache \
+    ca-certificates \
     xvfb \
     tzdata \
     su-exec \
@@ -144,28 +141,29 @@ ENV NODE_ENV=production \
 
 # Copy package files (explicit) and install production dependencies only
 COPY package.json package-lock.json* ./
-# Use npm ci in production to install exactly from package-lock.json and avoid modifying it
-RUN npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
-    npm cache clean --force && \
-    # Ensure node_modules are readable by the non-root app user created in the base stage
-    chown -R whatsapp:nodejs node_modules || true
+# Use npm ci in production to install exactly from package-lock.json
+RUN npm ci --omit=dev --legacy-peer_deps --prefer-offline --no-audit --no-fund && \
+    npm cache clean --force
 
 # Copy built application from builder stage
 COPY --from=builder --chown=whatsapp:nodejs /app/dist ./dist
+# Copy node_modules from the dependencies stage
+COPY --from=dependencies --chown=whatsapp:nodejs /app/node_modules ./node_modules
+# Copy OpenAPI specification for Swagger
+COPY --from=builder --chown=whatsapp:nodejs /app/docs ./docs
 
-# Create necessary directories with proper permissions (avoid global recursive chown)
+# Create necessary directories with proper permissions
 RUN mkdir -p \
     .wwebjs_auth \
     .wwebjs_cache \
     logs \
     tmp \
     uploads \
-    && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads || true \
-    && chmod 750 dist || true
+    && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads \
+    && chmod 750 dist
 
 # Security: Set final permissions
 RUN chmod -R 550 dist/ && \
-    chmod -R 550 node_modules/ && \
     chmod 440 package*.json
 
 # Switch to non-root user for security
@@ -174,15 +172,15 @@ USER whatsapp
 # Expose application port
 EXPOSE 3000
 
-# Healthcheck: keep fast and deterministic (simple HTTP probe)
+# Healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -fsS http://localhost:3000/api/v1/health || exit 1
 
-# Process management and signal handling and entrypoint for mount setup
+# Process management and signal handling
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-ENTRYPOINT ["dumb-init", "--", "sh", "/usr/local/bin/docker-entrypoint.sh"]
+ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/docker-entrypoint.sh"]
 
-# Start application with enhanced monitoring
+# Start application
 CMD ["node", "--enable-source-maps", "--trace-warnings", "dist/index.js"]
 
 # Metadata and labels

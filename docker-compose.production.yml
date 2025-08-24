@@ -30,11 +30,14 @@ services:
     image: whatsapp-service:production
     container_name: whatsapp-service-prod
     build:
+      context: .
+      dockerfile: Dockerfile
       target: production  # Use production stage
       args:
         - NODE_ENV=production
         - BUILD_DATE=${BUILD_DATE:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}
         - VERSION=${VERSION:-2.0.0}
+        - INCLUDE_CHROME=true # For production, include chrome in the image
     restart: always
     environment:
       - NODE_ENV=production
@@ -44,10 +47,10 @@ services:
       - AUTH_DIR=/app/.wwebjs_auth
       - CACHE_DIR=/app/.wwebjs_cache
       # If using host-mounted secrets, point file env vars to the paths above
-      - MONGODB_URI_FILE=/run/secrets/MONGODB_URI
-      - WEBHOOK_SECRET_FILE=/run/secrets/WEBHOOK_SECRET
+      - MONGODB_URI_FILE=/run/secrets/mongodb_uri
+      - WEBHOOK_SECRET_FILE=/run/secrets/webhook_secret
     env_file:
-      - .env.production
+      - .env
     ports:
       - "${SERVICE_PORT:-3000}:3000"
     volumes:
@@ -58,8 +61,8 @@ services:
       # ensure tmp writable directories are present: use tmpfs for container-local ephemeral tmp
       # (removed host bind ./tmp:/app/tmp to avoid duplicate mount points; keep tmpfs below)
       # Optional host-mounted secret files (non-swarm): create ./secrets and place files here
-      - ./secrets/mongo_uri:/run/secrets/MONGODB_URI:ro
-      - ./secrets/webhook_secret:/run/secrets/WEBHOOK_SECRET:ro
+      - ./secrets/mongodb_uri:/run/secrets/mongodb_uri:ro
+      - ./secrets/webhook_secret:/run/secrets/webhook_secret:ro
     logging:
       driver: "json-file"
       options:

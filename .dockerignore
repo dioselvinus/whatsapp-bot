@@ -1,34 +1,31 @@
 # Enhanced .dockerignore for WhatsApp Private Messaging Service
 # Optimized for security, performance, and build efficiency
 
-# Development dependencies and files
+# Node & package manager artifacts
 node_modules
 npm-debug.log*
 yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
 .pnpm-debug.log*
 
-# Runtime data
+# Runtime data and PID files
 pids
 *.pid
 *.seed
 *.pid.lock
 
-# Coverage directory used by tools like istanbul
+# Coverage and test artifacts
 coverage
 *.lcov
 .nyc_output
 
-# Dependency directories
+# Dependency directories and caches
 .npm
 .yarn
 .pnp
 .pnp.js
 
-# TypeScript build output (we want this for the build process)
-# dist
-# (commented out - we need dist for the final image)
+# TypeScript build output
+dist/
 
 # Build and test artifacts
 build/
@@ -46,8 +43,6 @@ temp/
 
 # OS generated files
 .DS_Store
-.DS_Store?
-._*
 .Spotlight-V100
 .Trashes
 ehthumbs.db
@@ -60,13 +55,9 @@ Thumbs.db
 .github/
 
 # Documentation and non-runtime files
+# docs/
 *.md
 !README.md
-docs/
-*.txt
-*.pdf
-screenshots/
-examples/
 
 # Test files and directories
 test/
@@ -77,14 +68,11 @@ __tests__/
 *.spec.js
 *.spec.ts
 jest.config.js
-jest.*.config.js
 
 # Development configuration files
 .eslintrc.*
 .prettierrc.*
 .editorconfig
-# We need tsconfig.json for the build
-!tsconfig.json
 
 # Environment files (security)
 .env
@@ -93,7 +81,6 @@ jest.*.config.js
 
 # Docker files (avoid recursion)
 Dockerfile*
-docker-compose*.yml
 .dockerignore
 
 # CI/CD files
@@ -121,20 +108,11 @@ logs
 .tmp/
 .sass-cache/
 
-# Optional npm cache directory
-.npm
-
 # Optional REPL history
 .node_repl_history
 
 # Output of 'npm pack'
 *.tgz
-
-# Yarn Integrity file
-.yarn-integrity
-
-# parcel-bundler cache
-.parcel-cache
 
 # Application specific ignores
 data/
@@ -142,18 +120,11 @@ uploads/
 sessions/
 .wwebjs_auth/
 .wwebjs_cache/
+k6/
 
 # Monitoring and analytics
 monitoring/grafana/data/
 prometheus/data/
-
-# Security scanning results
-security-scan-results/
-vulnerability-reports/
-
-# Performance profiling
-*.cpuprofile
-*.heapsnapshot
 
 # Certificates and keys (security)
 *.pem
@@ -166,11 +137,11 @@ ssl/
 certs/
 keys/
 
-# Keep necessary build files but exclude data
+# Local development overrides (kept out of images by default)
+docker-compose.override.yml
+docker-compose.local.yml
+
+# Keep necessary build files but exclude local data
 !nginx/
 !monitoring/
 !scripts/
-
-# Local development overrides
-docker-compose.override.yml
-docker-compose.local.yml
