@@ -16,7 +16,7 @@ info:
     - `session`: Rate limits by session ID in request body
     - `ip+session`: Combined IP and session ID
     - `header+session`: Combined client ID and session ID
-  version: 2.1.0
+  version: 2.2.0
   contact:
     name: Phiraka R&D Team
     email: support@example.com
@@ -92,7 +92,7 @@ paths:
                             example: "WhatsApp Private Messaging Service"
                           version:
                             type: string
-                            example: "2.1.0"
+                            example: "2.2.0"
                           uptime:
                             type: integer
                             description: "Server uptime in seconds"

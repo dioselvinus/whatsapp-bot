@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-service",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "A highly focused and robust WhatsApp service designed exclusively for sending private 1:1 messages (OTP & Notifications)",
   "main": "dist/index.js",
   "scripts": {

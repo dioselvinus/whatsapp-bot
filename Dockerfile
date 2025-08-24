@@ -192,10 +192,10 @@ CMD ["node", "--enable-source-maps", "--trace-warnings", "dist/index.js"]
 
 # Metadata and labels
 LABEL maintainer="Phiraka Research and Development Team" \
-      version="2.1.1" \
+      version="2.2.0" \
       description="WhatsApp Private Messaging Service" \
       org.opencontainers.image.title="WhatsApp Private Messaging Service" \
       org.opencontainers.image.description="Multi-stage Docker build for development and production" \
-      org.opencontainers.image.version="2.1.1" \
+      org.opencontainers.image.version="2.2.0" \
       org.opencontainers.image.vendor="Phiraka" \
       org.opencontainers.image.licenses="MIT"
