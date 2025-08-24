@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deployment script adjusted for current project (mongodb + whatsapp-service)
 
-set -euo pipefail
+# More forgiving error handling for debugging
+set -eo pipefail
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,6 +14,15 @@ DOCKER_COMPOSE_FILE="${PROJECT_DIR}/docker-compose.yml"
 # Default to Dockerfile multi-stage builds on the host. Set SKIP_HOST_BUILD=false to allow host-side npm builds.
 SKIP_HOST_BUILD="${SKIP_HOST_BUILD:-true}"
 
+# Deployment configuration
+MAX_RETRY_ATTEMPTS="${MAX_RETRY_ATTEMPTS:-3}"
+HEALTH_CHECK_TIMEOUT="${HEALTH_CHECK_TIMEOUT:-300}"
+DEPLOYMENT_LOG="${PROJECT_DIR}/logs/deployment.log"
+
+# Global state tracking
+DEPLOYMENT_STARTED=false
+CONTAINERS_STARTED=false
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -22,19 +32,83 @@ NC='\033[0m'
 
 # Logging
 log() {
-  echo -e "${BLUE}[$(date +'%Y-%m-%d %H:%M:%S')]${NC} $*"
+  local message="$*"
+  echo -e "${BLUE}[$(date +'%Y-%m-%d %H:%M:%S')]${NC} $message"
+  # Only log to file if deployment log directory exists and is writable
+  if [ -n "${DEPLOYMENT_LOG:-}" ] && [ -d "$(dirname "$DEPLOYMENT_LOG")" ] && [ -w "$(dirname "$DEPLOYMENT_LOG")" ]; then
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] $message" >> "$DEPLOYMENT_LOG" 2>/dev/null || true
+  fi
 }
 
 success() {
-  echo -e "${GREEN}✓${NC} $*"
+  local message="$*"
+  echo -e "${GREEN}✓${NC} $message"
+  # Only log to file if deployment log directory exists and is writable
+  if [ -n "${DEPLOYMENT_LOG:-}" ] && [ -d "$(dirname "$DEPLOYMENT_LOG")" ] && [ -w "$(dirname "$DEPLOYMENT_LOG")" ]; then
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] SUCCESS: $message" >> "$DEPLOYMENT_LOG" 2>/dev/null || true
+  fi
 }
 
 warning() {
-  echo -e "${YELLOW}⚠${NC} $*"
+  local message="$*"
+  echo -e "${YELLOW}⚠${NC} $message"
+  # Only log to file if deployment log directory exists and is writable
+  if [ -n "${DEPLOYMENT_LOG:-}" ] && [ -d "$(dirname "$DEPLOYMENT_LOG")" ] && [ -w "$(dirname "$DEPLOYMENT_LOG")" ]; then
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] WARNING: $message" >> "$DEPLOYMENT_LOG" 2>/dev/null || true
+  fi
 }
 
 error() {
-  echo -e "${RED}✗${NC} $*"
+  local message="$*"
+  echo -e "${RED}✗${NC} $message" >&2
+  # Only log to file if deployment log directory exists and is writable
+  if [ -n "${DEPLOYMENT_LOG:-}" ] && [ -d "$(dirname "$DEPLOYMENT_LOG")" ] && [ -w "$(dirname "$DEPLOYMENT_LOG")" ]; then
+    echo "[$(date +'%Y-%m-%d %H:%M:%S')] ERROR: $message" >> "$DEPLOYMENT_LOG" 2>/dev/null || true
+  fi
+}
+
+# Signal handlers (commented out for debugging)
+handle_interrupt() {
+  warning "Deployment interrupted by user"
+  cleanup_on_exit
+  exit 130
+}
+
+cleanup_on_exit() {
+  if [ "$DEPLOYMENT_STARTED" = true ] && [ "$CONTAINERS_STARTED" = true ]; then
+    warning "Cleaning up partially deployed services..."
+    if command -v docker >/dev/null 2>&1 && [ ${#COMPOSE_CMD[@]} -gt 0 ]; then
+      "${COMPOSE_CMD[@]}" down --remove-orphans 2>/dev/null || true
+    fi
+  fi
+}
+
+# Set up trap handlers after functions are defined (commented out for debugging)
+# trap cleanup_on_exit EXIT
+# trap handle_interrupt INT TERM
+
+# Retry mechanism
+retry_command() {
+  local max_attempts="$1"
+  local delay="$2"
+  shift 2
+  local command=("$@")
+  local attempt=1
+
+  while [ $attempt -le $max_attempts ]; do
+    if "${command[@]}"; then
+      return 0
+    else
+      if [ $attempt -lt $max_attempts ]; then
+        warning "Command failed (attempt $attempt/$max_attempts), retrying in ${delay}s..."
+        sleep "$delay"
+      else
+        error "Command failed after $max_attempts attempts"
+        return 1
+      fi
+    fi
+    ((attempt++))
+  done
 }
 
 # Compose command as an array to support both `docker-compose` and `docker compose`
@@ -57,6 +131,10 @@ run_compose() {
 # Utility functions
 check_prerequisites() {
   log "Checking prerequisites..."
+  
+  # Ensure logs directory exists
+  mkdir -p "${PROJECT_DIR}/logs"
+  touch "$DEPLOYMENT_LOG"
 
   if ! command -v docker >/dev/null 2>&1; then
     error "Docker is not installed"
@@ -64,29 +142,73 @@ check_prerequisites() {
   fi
   success "Docker found: $(docker --version | awk '{print $3}')"
 
+  # Check Docker daemon is running
+  if ! docker info >/dev/null 2>&1; then
+    error "Docker daemon is not running"
+    exit 1
+  fi
+  success "Docker daemon is running"
+
   if ! detect_compose; then
     error "Neither 'docker-compose' nor 'docker compose' is available"
     exit 1
   fi
   success "Compose command detected: ${COMPOSE_CMD[*]}"
 
-  if [ ! -f "$ENV_FILE" ]; then
-    warning ".env file not found, creating from template if available..."
-    if [ -f "${PROJECT_DIR}/.env.example" ]; then
-      cp "${PROJECT_DIR}/.env.example" "$ENV_FILE"
-      warning "Created .env from .env.example - please edit before deployment"
-    else
-      warning "No .env.example found; please create $ENV_FILE"
-    fi
-  else
-    success ".env file exists"
-  fi
+  # Enhanced env-file handling
+  ensure_env_file
 
   if [ ! -f "$DOCKER_COMPOSE_FILE" ]; then
     error "docker-compose.yml not found"
     exit 1
   fi
   success "docker-compose.yml found"
+
+  # Check available disk space (minimum 1GB)
+  local available_space
+  available_space=$(df "${PROJECT_DIR}" | awk 'NR==2 {print $4}')
+  if [ "$available_space" -lt 1048576 ]; then
+    warning "Low disk space detected (less than 1GB available)"
+  fi
+}
+
+ensure_env_file() {
+  # Ensure the chosen ENV_FILE exists. Try environment-specific example files first,
+  # fall back to a base .env.example, and finally create a minimal safe .env.
+  if [ -f "$ENV_FILE" ]; then
+    success ".env file exists: $ENV_FILE"
+    return 0
+  fi
+
+  local base_example="${PROJECT_DIR}/.env.example"
+  local specific_example=""
+
+  if [[ "$ENV_FILE" == *.env.staging ]]; then
+    specific_example="${PROJECT_DIR}/.env.staging.example"
+  elif [[ "$ENV_FILE" == *.env.production ]]; then
+    specific_example="${PROJECT_DIR}/.env.production.example"
+  fi
+
+  if [ -n "$specific_example" ] && [ -f "$specific_example" ]; then
+    cp "$specific_example" "$ENV_FILE"
+    warning "Created ${ENV_FILE} from ${specific_example} - please review and edit"
+    return 0
+  elif [ -f "$base_example" ]; then
+    cp "$base_example" "$ENV_FILE"
+    warning "Created ${ENV_FILE} from .env.example - please edit before deployment"
+    return 0
+  else
+    warning "$ENV_FILE not found and no template available. Creating minimal .env with safe defaults."
+    cat > "$ENV_FILE" <<EOF
+# Generated minimal .env - review before use
+SERVICE_PORT=3000
+MONGO_ROOT_USER=admin
+MONGO_ROOT_PASSWORD=change_me
+EOF
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
+    warning "Created minimal ${ENV_FILE}; edit secrets (MONGO_ROOT_PASSWORD) before production use"
+    return 0
+  fi
 }
 
 create_directories() {
@@ -160,21 +282,58 @@ validate_configuration() {
     source "$ENV_FILE"
   fi
 
+  # Ensure SERVICE_PORT is set and numeric; provide a sane default if missing
+  if [ -z "${SERVICE_PORT:-}" ]; then
+    warning "SERVICE_PORT not set in $ENV_FILE; defaulting to 3000"
+    SERVICE_PORT=3000
+  fi
+
+  if ! [[ "$SERVICE_PORT" =~ ^[0-9]+$ ]]; then
+    error "SERVICE_PORT must be a numeric port in $ENV_FILE"
+    exit 1
+  fi
+
+  # Check if port is available
+  if command -v netstat >/dev/null 2>&1; then
+    if netstat -tuln | grep -q ":${SERVICE_PORT} "; then
+      warning "Port ${SERVICE_PORT} is already in use"
+      read -p "Continue anyway? (y/N): " -n 1 -r
+      echo
+      if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        error "Deployment aborted due to port conflict"
+        exit 1
+      fi
+    fi
+  fi
+
+  # Export SERVICE_PORT so other parts of the script can rely on it without re-sourcing
+  export SERVICE_PORT
+
   local required_vars=("MONGO_ROOT_PASSWORD" "MONGO_ROOT_USER")
+  local missing_vars=()
+  
   for var in "${required_vars[@]}"; do
     if [ -z "${!var:-}" ] || [ "${!var}" = "change_me" ] || [[ "${!var}" == your-* ]]; then
       warning "Please configure $var in .env file"
+      missing_vars+=("$var")
     else
       success "$var is configured"
     fi
   done
 
-  if run_compose config >/dev/null 2>&1; then
-    success "Docker Compose configuration is valid"
-  else
-    error "Invalid Docker Compose configuration"
+  # For production, enforce that critical vars are set
+  if [ "${NODE_ENV:-}" = "production" ] && [ ${#missing_vars[@]} -gt 0 ]; then
+    error "Production deployment requires all variables to be properly configured: ${missing_vars[*]}"
     exit 1
   fi
+
+  # Validate compose configuration with retry
+  if ! retry_command 3 2 run_compose config >/dev/null 2>&1; then
+    error "Invalid Docker Compose configuration"
+    run_compose config 2>&1 | head -20
+    exit 1
+  fi
+  success "Docker Compose configuration is valid"
 }
 
 build_images() {
@@ -186,11 +345,18 @@ build_images() {
   # Reset flag
   USE_NO_BUILD=0
 
+  # Check available space before building
+  local available_space
+  available_space=$(df "${PROJECT_DIR}" | awk 'NR==2 {print $4}')
+  if [ "$available_space" -lt 2097152 ]; then  # 2GB
+    warning "Low disk space for image build (less than 2GB available)"
+  fi
+
   if [ "${SKIP_HOST_BUILD}" = "true" ]; then
     log "SKIP_HOST_BUILD=true — prefer Dockerfile multi-stage build (production target)"
 
     # Try to build with --target first; some compose versions (legacy docker-compose) don't accept --target
-    if output=$(run_compose build --no-cache --parallel --pull --target production whatsapp-service 2>&1); then
+    if output=$(retry_command 2 5 run_compose build --no-cache --parallel --pull --target production whatsapp-service 2>&1); then
       success "Docker images built successfully (with target)"
     else
       # If compose complained about unknown flag --target, retry without it
@@ -198,13 +364,13 @@ build_images() {
         warning "Compose build does not support --target; attempting fallback approaches"
 
         # First try a normal compose build without --target
-        if run_compose build --no-cache --parallel --pull whatsapp-service; then
+        if retry_command 2 5 run_compose build --no-cache --parallel --pull whatsapp-service; then
           success "Docker images built successfully (compose build without target)"
         else
           warning "Compose build without --target also failed. Falling back to manual docker build of production stage and will use 'up --no-build'"
 
           # Attempt manual docker build of the production stage (Dockerfile final stage should be production)
-          if docker build --no-cache --pull -t whatsapp-service:production "${PROJECT_DIR}"; then
+          if retry_command 2 10 docker build --no-cache --pull -t whatsapp-service:production "${PROJECT_DIR}"; then
             success "Manual docker build succeeded and tagged image as whatsapp-service:production"
             USE_NO_BUILD=1
           else
@@ -220,7 +386,7 @@ build_images() {
       fi
     fi
   else
-    if run_compose build --no-cache --parallel whatsapp-service; then
+    if retry_command 2 5 run_compose build --no-cache --parallel whatsapp-service; then
       success "Docker images built successfully"
     else
       error "Failed to build Docker images"
@@ -231,18 +397,42 @@ build_images() {
 
 deploy_infrastructure() {
   log "Bringing up core services (mongodb, whatsapp-service)..."
+  DEPLOYMENT_STARTED=true
+  
+  # Stop any existing containers first
+  log "Stopping existing containers..."
+  run_compose down --remove-orphans 2>/dev/null || true
+  
+  # Pull latest images for external dependencies
+  log "Pulling external images..."
+  retry_command 3 5 run_compose pull mongodb
+  
   if [ "${USE_NO_BUILD:-0}" = "1" ]; then
     log "Using prebuilt images; deploying with --no-build"
-    run_compose up -d --no-build mongodb whatsapp-service
+    if retry_command 3 10 run_compose up -d --no-build mongodb whatsapp-service; then
+      CONTAINERS_STARTED=true
+      success "Infrastructure started"
+    else
+      error "Failed to start infrastructure"
+      exit 1
+    fi
   else
-    run_compose up -d mongodb whatsapp-service
+    if retry_command 3 10 run_compose up -d mongodb whatsapp-service; then
+      CONTAINERS_STARTED=true
+      success "Infrastructure started"
+    else
+      error "Failed to start infrastructure"
+      exit 1
+    fi
   fi
-  success "Infrastructure started"
+  
+  # Give containers a moment to initialize
+  sleep 5
 }
 
 wait_for_services() {
   log "Waiting for services to be healthy..."
-  local max_attempts=30
+  local max_attempts=$((HEALTH_CHECK_TIMEOUT / 10))
   local attempt=0
   local services=("mongodb" "whatsapp-service")
 
@@ -256,6 +446,7 @@ wait_for_services() {
 
   while [ $attempt -lt $max_attempts ]; do
     local all_healthy=true
+    local unhealthy_services=()
 
     for svc in "${services[@]}"; do
       local cid
@@ -268,17 +459,36 @@ wait_for_services() {
       if [ -z "$cid" ]; then
         warning "Service $svc container not started yet"
         all_healthy=false
+        unhealthy_services+=("$svc")
+        continue
+      fi
+
+      # Check if container is running
+      local status
+      status=$(docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null || echo "unknown")
+      
+      if [ "$status" != "running" ]; then
+        warning "Service $svc is not running (status: $status)"
+        all_healthy=false
+        unhealthy_services+=("$svc")
+        
+        # Show container logs for debugging
+        if [ "$status" = "exited" ]; then
+          warning "Showing last 10 lines of logs for $svc:"
+          run_compose logs --tail=10 "$svc" 2>/dev/null || true
+        fi
         continue
       fi
 
       local health
       health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || echo unknown)
 
-      if [ "$health" = "healthy" ]; then
+      if [ "$health" = "healthy" ] || [ "$health" = "running" ]; then
         success "$svc is healthy"
       else
         warning "$svc health status: $health"
         all_healthy=false
+        unhealthy_services+=("$svc")
       fi
     done
 
@@ -300,11 +510,28 @@ wait_for_services() {
     fi
 
     attempt=$((attempt + 1))
-    echo -n "."
-    sleep 5
+    
+    if [ $((attempt % 6)) -eq 0 ]; then  # Every minute
+      log "Still waiting for services: ${unhealthy_services[*]:-none} (${attempt}/${max_attempts})"
+    else
+      echo -n "."
+    fi
+    
+    sleep 10
   done
 
-  error "Services did not become healthy within expected time"
+  error "Services did not become healthy within ${HEALTH_CHECK_TIMEOUT} seconds"
+  
+  # Show final status for debugging
+  log "Final container status:"
+  run_compose ps || true
+  
+  log "Service logs for debugging:"
+  for svc in "${services[@]}"; do
+    log "=== Logs for $svc ==="
+    run_compose logs --tail=20 "$svc" 2>/dev/null || true
+  done
+  
   return 1
 }
 
@@ -317,19 +544,35 @@ run_migrations() {
     return 1
   fi
 
+  # Wait for MongoDB to be ready with exponential backoff
   local attempts=0
-  while [ $attempts -lt 30 ]; do
+  local delay=2
+  while [ $attempts -lt 10 ]; do
     if docker exec "$mongo_container" mongosh --eval "db.adminCommand('ping')" >/dev/null 2>&1; then
+      success "MongoDB is ready"
       break
     fi
+    
+    if [ $attempts -eq 9 ]; then
+      error "MongoDB failed to become ready after multiple attempts"
+      run_compose logs mongodb | tail -20
+      return 1
+    fi
+    
+    log "Waiting for MongoDB to be ready (attempt $((attempts + 1))/10)..."
+    sleep "$delay"
     attempts=$((attempts + 1))
-    sleep 2
+    delay=$((delay > 30 ? 30 : delay * 2))  # Cap at 30 seconds
   done
 
   if [ -f "${PROJECT_DIR}/scripts/mongo-init.js" ]; then
-    docker cp "${PROJECT_DIR}/scripts/mongo-init.js" "$mongo_container":/tmp/mongo-init.js
-    docker exec "$mongo_container" mongosh --username "${MONGO_ROOT_USER:-admin}" --password "${MONGO_ROOT_PASSWORD:-}" --authenticationDatabase admin /tmp/mongo-init.js && \
-      success "MongoDB initialization script executed" || warning "MongoDB init script failed or returned non-zero"
+    log "Executing MongoDB initialization script..."
+    if docker cp "${PROJECT_DIR}/scripts/mongo-init.js" "$mongo_container":/tmp/mongo-init.js && \
+       docker exec "$mongo_container" mongosh --username "${MONGO_ROOT_USER:-admin}" --password "${MONGO_ROOT_PASSWORD:-}" --authenticationDatabase admin /tmp/mongo-init.js; then
+      success "MongoDB initialization script executed successfully"
+    else
+      warning "MongoDB initialization script failed - this may be expected if already initialized"
+    fi
   else
     warning "No mongo-init.js found; skipping DB initialization"
   fi
@@ -404,21 +647,64 @@ deploy_staging() {
 
 update_service() {
   log "Updating services..."
-  run_compose pull
-  run_compose up -d --remove-orphans
-  wait_for_services
+  
+  # Create backup of current state
+  log "Creating backup of current deployment state..."
+  run_compose ps > "${PROJECT_DIR}/logs/pre-update-state.log" 2>&1 || true
+  
+  if ! retry_command 3 5 run_compose pull; then
+    error "Failed to pull latest images"
+    return 1
+  fi
+  
+  if ! retry_command 3 10 run_compose up -d --remove-orphans; then
+    error "Failed to update services"
+    return 1
+  fi
+  
+  if ! wait_for_services; then
+    error "Services did not become healthy after update"
+    return 1
+  fi
+  
   success "Services updated successfully"
 }
 
 cleanup() {
   log "Cleaning up Docker resources..."
-  run_compose down --remove-orphans
-  docker image prune -f
+  
+  # Graceful shutdown
+  log "Stopping services gracefully..."
+  run_compose down --remove-orphans || true
+  
+  # Clean up images
+  log "Removing unused images..."
+  docker image prune -f || true
+  
   if [ "${FORCE_CLEANUP:-false}" = "true" ]; then
     warning "Removing unused volumes (data will be lost!)"
-    docker volume prune -f
+    docker volume prune -f || true
+    docker system prune -f || true
   fi
+  
   success "Cleanup completed"
+}
+
+# Deployment status and rollback
+check_deployment_status() {
+  log "Checking deployment status..."
+  
+  if [ -x "${SCRIPT_DIR}/health-check.sh" ]; then
+    if "${SCRIPT_DIR}/health-check.sh" quick; then
+      success "Deployment is healthy"
+      return 0
+    else
+      error "Deployment health check failed"
+      return 1
+    fi
+  else
+    run_compose ps
+  fi
 }
 
 show_menu() {
@@ -427,13 +713,14 @@ show_menu() {
   echo "WhatsApp Service Deployment Manager"
   echo "========================================"
   echo "1) Deploy Development"
-  echo "2) Deploy Staging"
+  echo "2) Deploy Staging" 
   echo "3) Deploy Production"
   echo "4) Update Services"
   echo "5) Health Check"
   echo "6) View Logs"
-  echo "7) Cleanup"
-  echo "8) Exit"
+  echo "7) Check Status"
+  echo "8) Cleanup"
+  echo "9) Exit"
   echo "========================================"
   read -p "Please select an option: " choice
 
@@ -444,42 +731,80 @@ show_menu() {
     4) update_service ;;
     5) "${SCRIPT_DIR}/health-check.sh" ;;
     6) run_compose logs -f ;;
-    7) cleanup ;;
-    8) exit 0 ;;
+    7) check_deployment_status ;;
+    8) cleanup ;;
+    9) exit 0 ;;
     *) echo "Invalid option" && show_menu ;;
   esac
 }
 
 main() {
-  cd "$PROJECT_DIR"
-  case "${1:-menu}" in
+  # Debug: Show we're starting
+  echo "🚀 Starting deployment script..."
+  echo "Arguments: $*"
+  echo "Project directory: $PROJECT_DIR"
+  
+  # Determine target environment and pick appropriate .env file (default to .env)
+  TARGET="${1:-menu}"
+  echo "Target environment: $TARGET"
+  
+  case "$TARGET" in
+    dev|development|menu)
+      ENV_FILE="${PROJECT_DIR}/.env"
+      ;;
+    staging)
+      ENV_FILE="${PROJECT_DIR}/.env.staging"
+      ;;
+    prod|production)
+      ENV_FILE="${PROJECT_DIR}/.env.production"
+      ;;
+    update|cleanup)
+      # Keep default .env for auxiliary commands
+      ENV_FILE="${PROJECT_DIR}/.env"
+      ;;
+    *)
+      ENV_FILE="${PROJECT_DIR}/.env"
+      ;;
+  esac
+  
+  echo "Using env file: $ENV_FILE"
+
+  cd "$PROJECT_DIR" || { echo "Failed to change to project directory"; exit 1; }
+  
+  case "${TARGET}" in
     "dev"|"development")
+      echo "Running development deployment..."
       check_prerequisites
       create_directories
       validate_configuration
       deploy_development
       ;;
     "staging")
+      echo "Running staging deployment..."
       check_prerequisites
       create_directories
       validate_configuration
       deploy_staging
       ;;
     "prod"|"production")
+      echo "Running production deployment..."
       check_prerequisites
       create_directories
       validate_configuration
       deploy_production
       ;;
     "update")
+      echo "Running service update..."
       check_prerequisites
       update_service
       ;;
     "cleanup")
+      echo "Running cleanup..."
       check_prerequisites
       cleanup
       ;;
     "menu"|*)
+      echo "Showing interactive menu..."
       check_prerequisites
       create_directories
       show_menu
