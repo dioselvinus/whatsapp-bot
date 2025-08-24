@@ -89,6 +89,61 @@ npx jest --watch
 npx jest --ci
 ```
 
+## 🧭 Running with a Chrome sidecar (recommended for production)
+
+To keep the application image small in production, run Chrome/Chromium as a separate sidecar container. This lets the app image avoid installing the heavy browser dependencies and keeps image sizes <200MB.
+
+Example Docker Compose override (see `docker-compose.chrome.override.yml`):
+
+```yaml
+services:
+  chrome:
+    image: zenika/alpine-chrome:latest
+    command: >
+      --no-sandbox --disable-dev-shm-usage --disable-gpu
+      --remote-debugging-address=0.0.0.0 --remote-debugging-port=9222
+    shm_size: 1gb
+    restart: unless-stopped
+    networks:
+      - appnet
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9222/json/version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  whatsapp-service:
+    environment:
+      CHROME_HOST: chrome
+      CHROME_PORT: 9222
+    depends_on:
+      - chrome
+    networks:
+      - appnet
+
+networks:
+  appnet:
+    driver: bridge
+```
+
+Notes:
+- In your application configuration use `PUPPETEER_WS_ENDPOINT` or connect via `puppeteer.connect({ browserWSEndpoint })` to the sidecar's debugging endpoint (ws://chrome:9222).
+- Use `docker-compose -f docker-compose.yml -f docker-compose.production.yml -f docker-compose.chrome.override.yml up -d --build` to start the production services with the sidecar.
+
+### Bumping versions and updating lockfiles inside compose
+
+If your runtime is only available inside the container (Node/npm installed in the image), run the bump script inside the compose service:
+
+```bash
+# Dry-run inside compose, prefer exec when container is running
+BUMP_IN_COMPOSE=true COMPOSE_SERVICE=whatsapp-service ./scripts/ops/bump-version.sh patch --dry-run
+
+# Actual run updating package-lock.json
+BUMP_IN_COMPOSE=true COMPOSE_SERVICE=whatsapp-service ./scripts/ops/bump-version.sh minor --update-lockfile
+```
+
+To allow exec into running containers without prompt, set `EXEC_SAFE_MODE=true` in your environment or pass `--yes` to the script. Use `--force-node-modules` if you understand the ramifications of missing node_modules.
+
 ## 🛠️ Project Structure
 
 The project follows a modular structure designed for clarity and scalability.

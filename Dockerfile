@@ -6,17 +6,11 @@
 # ============================================================================
 FROM node:20-alpine AS base
 
-# Install system dependencies required for all environments
+# Build-time flag to include Chromium and heavy browser deps (default false to keep images small)
+ARG INCLUDE_CHROME=false
+
+# Install system dependencies required for all environments (minimal by default)
 RUN apk add --no-cache \
-    # Puppeteer/WhatsApp dependencies
-    chromium \
-    nss \
-    freetype \
-    freetype-dev \
-    harfbuzz \
-    ca-certificates \
-    ttf-freefont \
-    udev \
     # Build tools for native modules
     python3 \
     make \
@@ -27,7 +21,15 @@ RUN apk add --no-cache \
     dumb-init \
     && rm -rf /var/cache/apk/*
 
-# Configure Puppeteer to use system Chromium
+# Optionally install Chromium and related libs when INCLUDE_CHROME=true
+RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
+      apk add --no-cache chromium nss freetype freetype-dev harfbuzz ttf-freefont udev && \
+      echo "Chromium and browser libs installed"; \
+    else \
+      echo "Chromium not included in this build (INCLUDE_CHROME is false)"; \
+    fi
+
+# Configure Puppeteer to use system Chromium when present
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
     XDG_CONFIG_HOME=/tmp/.chromium_config \
@@ -56,7 +58,7 @@ FROM base AS dependencies
 COPY package.json package-lock.json* ./
 
 # Install all dependencies (dev + prod for flexibility)
-# Use npm install instead of npm ci to handle new dependencies
+# Use npm install here to allow development updates; production stage will use `npm ci`.
 RUN npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force
 
@@ -142,7 +144,8 @@ ENV NODE_ENV=production \
 
 # Copy package files (explicit) and install production dependencies only
 COPY package.json package-lock.json* ./
-RUN npm install --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
+# Use npm ci in production to install exactly from package-lock.json and avoid modifying it
+RUN npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
     npm cache clean --force && \
     # Ensure node_modules are readable by the non-root app user created in the base stage
     chown -R whatsapp:nodejs node_modules || true

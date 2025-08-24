@@ -165,6 +165,11 @@ retry_command() {
 
 # Compose command as an array to support both `docker-compose` and `docker compose`
 COMPOSE_CMD=()
+COMPOSE_CMD_ARGS=()
+
+# Whether to include chrome sidecar; can be overridden via env
+CHROME_SIDECAR_ENABLED="${CHROME_SIDECAR_ENABLED:-true}"
+INCLUDE_CHROME_ENV="${INCLUDE_CHROME:-false}"
 
 detect_compose() {
   if command -v docker-compose >/dev/null 2>&1; then
@@ -176,8 +181,37 @@ detect_compose() {
   fi
 }
 
+# Build compose args (list of -f files and optional -p project name)
+build_compose_args() {
+  COMPOSE_CMD_ARGS=()
+  # Primary compose file
+  if [ -f "${PROJECT_DIR}/docker-compose.yml" ]; then
+    COMPOSE_CMD_ARGS+=( -f "${PROJECT_DIR}/docker-compose.yml" )
+  fi
+  # Environment-specific defaults
+  if [ -f "${PROJECT_DIR}/docker-compose.production.yml" ] && [ "${DEPLOY_TARGET}" = "production" ]; then
+    COMPOSE_CMD_ARGS+=( -f "${PROJECT_DIR}/docker-compose.production.yml" )
+  fi
+  if [ -f "${PROJECT_DIR}/docker-compose.override.yml" ] && { [ "${DEPLOY_TARGET}" = "development" ] || [ "${DEPLOY_TARGET}" = "dev" ]; }; then
+    COMPOSE_CMD_ARGS+=( -f "${PROJECT_DIR}/docker-compose.override.yml" )
+  fi
+  # Chrome sidecar override file (optional)
+  if [ "${CHROME_SIDECAR_ENABLED}" != "false" ] && [ -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" ]; then
+    COMPOSE_CMD_ARGS+=( -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" )
+  fi
+  # Project name
+  if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
+    COMPOSE_CMD_ARGS+=( -p "${COMPOSE_PROJECT_NAME}" )
+  fi
+}
+
+# Run compose with the pre-built COMPOSE_CMD_ARGS
 run_compose() {
-  "${COMPOSE_CMD[@]}" "$@"
+  if [ ${#COMPOSE_CMD_ARGS[@]} -gt 0 ]; then
+    "${COMPOSE_CMD[@]}" "${COMPOSE_CMD_ARGS[@]}" "$@"
+  else
+    "${COMPOSE_CMD[@]}" "$@"
+  fi
 }
 
 # Utility functions
@@ -206,6 +240,10 @@ check_prerequisites() {
     exit 1
   fi
   success "Compose command detected: ${COMPOSE_CMD[*]}"
+
+  # Build compose args now that we have compose available and DEPLOY_TARGET may be set
+  build_compose_args
+  success "Compose files: ${COMPOSE_CMD_ARGS[*]}"
 
   # Enhanced env-file handling
   ensure_env_file
@@ -532,6 +570,20 @@ build_images() {
   # Reset flag
   USE_NO_BUILD=0
 
+  # Determine build args based on target and environment
+  BUILD_ARGS=()
+  # If production build, ensure Chromium is NOT included by default to keep image small
+  if [ "${DEPLOY_TARGET}" = "production" ]; then
+    BUILD_ARGS+=( --build-arg INCLUDE_CHROME=false )
+  else
+    # For development, allow overriding via INCLUDE_CHROME env; default false
+    if [ "${INCLUDE_CHROME_ENV}" = "true" ]; then
+      BUILD_ARGS+=( --build-arg INCLUDE_CHROME=true )
+    else
+      BUILD_ARGS+=( --build-arg INCLUDE_CHROME=false )
+    fi
+  fi
+
   # Check available space before building
   local available_space
   available_space=$(df "${PROJECT_DIR}" | awk 'NR==2 {print $4}')
@@ -543,7 +595,7 @@ build_images() {
     log "SKIP_HOST_BUILD=true — prefer Dockerfile multi-stage build (production target)"
 
     # Try to build with --target first; some compose versions (legacy docker-compose) don't accept --target
-    if output=$(retry_command 2 5 run_compose build --no-cache --parallel --pull --target production whatsapp-service 2>&1); then
+    if output=$(retry_command 2 5 run_compose build "${BUILD_ARGS[@]}" --no-cache --parallel --pull --target production whatsapp-service 2>&1); then
       success "Docker images built successfully (with target)"
     else
       # If compose complained about unknown flag --target, retry without it
@@ -551,13 +603,13 @@ build_images() {
         warning "Compose build does not support --target; attempting fallback approaches"
 
         # First try a normal compose build without --target
-        if retry_command 2 5 run_compose build --no-cache --parallel --pull whatsapp-service; then
+        if retry_command 2 5 run_compose build "${BUILD_ARGS[@]}" --no-cache --parallel --pull whatsapp-service; then
           success "Docker images built successfully (compose build without target)"
         else
           warning "Compose build without --target also failed. Falling back to manual docker build of production stage and will use 'up --no-build'"
 
           # Attempt manual docker build of the production stage (Dockerfile final stage should be production)
-          if retry_command 2 10 docker build --no-cache --pull -t whatsapp-service:production "${PROJECT_DIR}"; then
+          if retry_command 2 10 docker build "${BUILD_ARGS[@]}" --no-cache --pull -t whatsapp-service:production "${PROJECT_DIR}"; then
             success "Manual docker build succeeded and tagged image as whatsapp-service:production"
             USE_NO_BUILD=1
           else
@@ -573,7 +625,7 @@ build_images() {
       fi
     fi
   else
-    if retry_command 2 5 run_compose build --no-cache --parallel whatsapp-service; then
+    if retry_command 2 5 run_compose build "${BUILD_ARGS[@]}" --no-cache --parallel whatsapp-service; then
       success "Docker images built successfully"
     else
       error "Failed to build Docker images"
@@ -966,10 +1018,18 @@ main() {
         FORCE_CLEAN=true
         YES_ALIAS=true
         ;;
+      --with-chrome)
+        CHROME_SIDECAR_ENABLED=true
+        ;;
+      --no-chrome)
+        CHROME_SIDECAR_ENABLED=false
+        ;;
     esac
   done
   export FORCE_CLEAN
   export YES_ALIAS
+  # Export chrome sidecar choice so build_compose_args picks it up
+  export CHROME_SIDECAR_ENABLED
 
   # Expose the chosen deployment target globally so helper functions can decide behavior
   DEPLOY_TARGET="$TARGET"

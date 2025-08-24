@@ -133,6 +133,206 @@ fs.writeFileSync(p, JSON.stringify(obj,null,2)+"\n");
 
 echo "Updated package.json"
 
+# Allow override of lockfile update behavior via flags or env
+# Default: UPDATE_LOCKFILE=auto (true) unless --no-lockfile is passed
+UPDATE_LOCKFILE="${UPDATE_LOCKFILE:-auto}"
+FORCE_NODE_MODULES="${FORCE_NODE_MODULES:-false}"
+for a in "$@"; do
+  case "$a" in
+    --no-lockfile)
+      UPDATE_LOCKFILE=false
+      ;;
+    --update-lockfile)
+      UPDATE_LOCKFILE=true
+      ;;
+    --force-node-modules)
+      FORCE_NODE_MODULES=true
+      ;;
+    --no-force-node-modules)
+      FORCE_NODE_MODULES=false
+      ;;
+  esac
+done
+
+# Determine target (development|production). Allow override via DEPLOY_TARGET or TARGET env.
+TARGET="${DEPLOY_TARGET:-${TARGET:-development}}"
+BUMP_IN_COMPOSE="${BUMP_IN_COMPOSE:-false}"
+COMPOSE_SERVICE="${COMPOSE_SERVICE:-whatsapp-service}"
+
+# Determine compose command
+COMPOSE_CMD=""
+if command -v docker-compose >/dev/null 2>&1; then
+  COMPOSE_CMD="docker-compose"
+elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  COMPOSE_CMD="docker compose"
+fi
+
+# Build compose args (respect COMPOSE_FILE env or detect common compose files) and project name
+COMPOSE_ARGS=""
+if [ -n "${COMPOSE_FILE:-}" ]; then
+  OLDIFS="$IFS"
+  IFS=':'
+  for f in ${COMPOSE_FILE}; do
+    if [ -f "$f" ]; then
+      COMPOSE_ARGS="$COMPOSE_ARGS -f $f"
+    fi
+  done
+  IFS="$OLDIFS"
+else
+  for f in docker-compose.yml docker-compose.yaml docker-compose.override.yml docker-compose.override.yaml docker-compose.production.yml docker-compose.production.yaml docker-compose.dev.yml; do
+    if [ -f "$f" ]; then
+      COMPOSE_ARGS="$COMPOSE_ARGS -f $f"
+    fi
+  done
+fi
+if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
+  COMPOSE_ARGS="$COMPOSE_ARGS -p ${COMPOSE_PROJECT_NAME}"
+fi
+
+# Detect if service container is already running - prefer exec in that case
+SERVICE_RUNNING=false
+if [ -n "$COMPOSE_CMD" ]; then
+  # Try to query the service; silence errors
+  container_id=$(eval "$COMPOSE_CMD $COMPOSE_ARGS ps -q ${COMPOSE_SERVICE} 2>/dev/null" || true)
+  if [ -n "$container_id" ]; then
+    SERVICE_RUNNING=true
+  fi
+fi
+
+echo "Compose command: ${COMPOSE_CMD} ${COMPOSE_ARGS} (service=${COMPOSE_SERVICE})"
+echo "Service running: ${SERVICE_RUNNING}"
+
+# Utility: check for node_modules presence either locally or inside compose service
+NODE_MODULES_PRESENT="unknown"
+check_node_modules_local() {
+  if [ -d "${PROJECT_DIR}/node_modules" ]; then
+    NODE_MODULES_PRESENT=true
+  else
+    NODE_MODULES_PRESENT=false
+  fi
+}
+check_node_modules_in_compose() {
+  # Try to run a shell test in the service to detect node_modules
+  if [ -n "$COMPOSE_CMD" ]; then
+    if ${COMPOSE_CMD} run --rm ${COMPOSE_SERVICE} sh -lc '[ -d node_modules ] && echo present || echo missing' >/tmp/.bump_node_modules_check 2>/dev/null; then
+      out=$(cat /tmp/.bump_node_modules_check 2>/dev/null || true)
+      if [ "$out" = "present" ]; then
+        NODE_MODULES_PRESENT=true
+      else
+        NODE_MODULES_PRESENT=false
+      fi
+      rm -f /tmp/.bump_node_modules_check || true
+    else
+      NODE_MODULES_PRESENT=unknown
+    fi
+  else
+    NODE_MODULES_PRESENT=unknown
+  fi
+}
+
+if [ "${BUMP_IN_COMPOSE}" = "true" ] && [ -n "$COMPOSE_CMD" ]; then
+  echo "BUMP_IN_COMPOSE=true; checking node_modules inside compose service ${COMPOSE_SERVICE}"
+  check_node_modules_in_compose
+else
+  echo "Checking local node_modules presence"
+  check_node_modules_local
+fi
+
+echo "node_modules present: ${NODE_MODULES_PRESENT}"
+
+# When warning about node_modules absence, allow forcing behavior
+if [ "$NODE_MODULES_PRESENT" = false ]; then
+  if [ "$FORCE_NODE_MODULES" = "true" ]; then
+    echo "--force-node-modules set: proceeding despite missing node_modules"
+    # Treat as present to avoid extra warnings and allow npm actions
+    NODE_MODULES_PRESENT=true
+  else
+    echo "Warning: node_modules not present in target context. 'npm install --package-lock-only' will update lockfile but may not reflect installed modules."
+  fi
+fi
+
+# Ensure package-lock.json stays in sync with package.json (if present)
+LOCK_FILE="$PROJECT_DIR/package-lock.json"
+if [ -f "$LOCK_FILE" ]; then
+  LOCK_VERSION="$(node -e "try{console.log(require('./package-lock.json').version||'')}catch(e){process.exit(0)}")"
+  if [ "${LOCK_VERSION:-}" != "${NEW_VERSION}" ]; then
+    echo "package-lock.json version (${LOCK_VERSION:-unset}) differs from ${NEW_VERSION};"
+
+    if [ "${UPDATE_LOCKFILE}" = "false" ]; then
+      echo "--no-lockfile provided or UPDATE_LOCKFILE=false; skipping npm lockfile regeneration. Performing minimal version patch if possible."
+      # Best-effort: patch version field to keep semver consistent
+      run_or_echo node -e "const fs=require('fs');const p='./package-lock.json';let o=JSON.parse(fs.readFileSync(p));o.version=process.argv[1];fs.writeFileSync(p, JSON.stringify(o,null,2)+\"\n\");" "$NEW_VERSION"
+      if command -v git >/dev/null 2>&1 && [ -d .git ]; then
+        run_or_echo git add package-lock.json || true
+      fi
+    else
+      echo "Updating lockfile according to target=${TARGET}"
+
+      # Helper to run npm commands either inside the compose service or locally
+      run_npm_in_context() {
+        local npm_cmd="$1"
+        if [ "${BUMP_IN_COMPOSE}" = "true" ] && [ -n "$COMPOSE_CMD" ]; then
+          if [ "${SERVICE_RUNNING}" = "true" ] && [ "${FORCE_RUN}" != "true" ]; then
+            # Before exec, confirm with the user to avoid accidental live-container changes
+            if ! confirm_exec; then
+              echo "Skipping exec into running container. To force run inside even when running, use --force-run. To skip prompts, pass --yes."
+              return 2
+            fi
+            # Prefer exec when the service is running (and not forced to use run)
+            echo "Running in compose service (exec): $COMPOSE_CMD $COMPOSE_ARGS exec ${COMPOSE_SERVICE} sh -lc '$npm_cmd'"
+            run_or_echo $COMPOSE_CMD $COMPOSE_ARGS exec ${COMPOSE_SERVICE} sh -lc "$npm_cmd"
+          else
+            # Use run when service is not running or when FORCE_RUN=true
+            echo "Running in compose service (run): $COMPOSE_CMD $COMPOSE_ARGS run --rm ${COMPOSE_SERVICE} sh -lc '$npm_cmd'"
+            run_or_echo $COMPOSE_CMD $COMPOSE_ARGS run --rm ${COMPOSE_SERVICE} sh -lc "$npm_cmd"
+          fi
+        else
+          if command -v npm >/dev/null 2>&1; then
+            echo "Running locally: npm $npm_cmd"
+            run_or_echo sh -c "npm $npm_cmd"
+          else
+            echo "npm not available locally and compose not usable; cannot run npm"
+            return 1
+          fi
+        fi
+      }
+
+      if [ "${TARGET}" = "production" ]; then
+        echo "Production target: will run 'npm ci' in context. node_modules present=${NODE_MODULES_PRESENT}"
+        if run_npm_in_context "ci"; then
+          echo "npm ci completed"
+          if command -v git >/dev/null 2>&1 && [ -d .git ]; then
+            # ensure package-lock.json is added in case it was touched
+            run_or_echo git add package-lock.json || true
+          fi
+        else
+          echo "npm ci failed; please ensure the container image has npm and node installed or run locally"
+        fi
+      else
+        echo "Development target: will run 'npm install --package-lock-only' in context. node_modules present=${NODE_MODULES_PRESENT}"
+        if [ "$NODE_MODULES_PRESENT" = false ]; then
+          echo "Warning: node_modules not present in target context. 'npm install --package-lock-only' will update lockfile but may not reflect installed modules."
+        fi
+        if run_npm_in_context "install --package-lock-only"; then
+          echo "Updated package-lock.json via npm in context"
+          if command -v git >/dev/null 2>&1 && [ -d .git ]; then
+            run_or_echo git add package-lock.json || true
+          fi
+        else
+          echo "Failed to update package-lock.json via npm in context; attempting best-effort patch"
+          run_or_echo node -e "const fs=require('fs');const p='./package-lock.json';let o=JSON.parse(fs.readFileSync(p));o.version=process.argv[1];fs.writeFileSync(p, JSON.stringify(o,null,2)+\"\n\");" "$NEW_VERSION"
+          echo "Patched package-lock.json version field"
+          if command -v git >/dev/null 2>&1 && [ -d .git ]; then
+            run_or_echo git add package-lock.json || true
+          fi
+        fi
+      fi
+    fi
+  else
+    echo "package-lock.json already up-to-date"
+  fi
+fi
+
 # Update Dockerfile labels (version and org.opencontainers.image.version)
 DOCKERFILE="$PROJECT_DIR/Dockerfile"
 if [ -f "$DOCKERFILE" ]; then
