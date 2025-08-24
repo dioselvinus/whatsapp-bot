@@ -23,6 +23,9 @@ DEPLOYMENT_LOG="${PROJECT_DIR}/logs/deployment.log"
 DEPLOYMENT_STARTED=false
 CONTAINERS_STARTED=false
 
+# Chrome configuration - corrected logic
+CHROME_SIDECAR_ENABLED="${CHROME_SIDECAR_ENABLED:-true}"
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -169,7 +172,6 @@ COMPOSE_CMD_ARGS=()
 
 # Whether to include chrome sidecar; can be overridden via env
 CHROME_SIDECAR_ENABLED="${CHROME_SIDECAR_ENABLED:-true}"
-INCLUDE_CHROME_ENV="${INCLUDE_CHROME:-false}"
 
 detect_compose() {
   if command -v docker-compose >/dev/null 2>&1; then
@@ -194,10 +196,10 @@ build_compose_args() {
   fi
   if [ -f "${PROJECT_DIR}/docker-compose.override.yml" ] && { [ "${DEPLOY_TARGET}" = "development" ] || [ "${DEPLOY_TARGET}" = "dev" ]; }; then
     COMPOSE_CMD_ARGS+=( -f "${PROJECT_DIR}/docker-compose.override.yml" )
-  fi
-  # Chrome sidecar override file (optional)
-  if [ "${CHROME_SIDECAR_ENABLED}" != "false" ] && [ -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" ]; then
-    COMPOSE_CMD_ARGS+=( -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" )
+    # For development, include Chrome sidecar if enabled
+    if [ "${CHROME_SIDECAR_ENABLED}" != "false" ] && [ -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" ]; then
+      COMPOSE_CMD_ARGS+=( -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" )
+    fi
   fi
   # Project name
   if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
@@ -572,16 +574,15 @@ build_images() {
 
   # Determine build args based on target and environment
   BUILD_ARGS=()
-  # If production build, ensure Chromium is NOT included by default to keep image small
+  # Corrected Chrome inclusion logic:
+  # - Development: INCLUDE_CHROME=false (uses external chrome container)
+  # - Production: INCLUDE_CHROME=true (self-contained image)
   if [ "${DEPLOY_TARGET}" = "production" ]; then
-    BUILD_ARGS+=( --build-arg INCLUDE_CHROME=false )
+    BUILD_ARGS+=( --build-arg INCLUDE_CHROME=true )
+    log "Production build: including Chrome in the image"
   else
-    # For development, allow overriding via INCLUDE_CHROME env; default false
-    if [ "${INCLUDE_CHROME_ENV}" = "true" ]; then
-      BUILD_ARGS+=( --build-arg INCLUDE_CHROME=true )
-    else
-      BUILD_ARGS+=( --build-arg INCLUDE_CHROME=false )
-    fi
+    BUILD_ARGS+=( --build-arg INCLUDE_CHROME=false )
+    log "Development build: using external Chrome container"
   fi
 
   # Check available space before building
@@ -635,7 +636,7 @@ build_images() {
 }
 
 deploy_infrastructure() {
-  log "Bringing up core services (mongodb, whatsapp-service)..."
+  log "Bringing up core services..."
   DEPLOYMENT_STARTED=true
   
   # Stop any existing containers first
@@ -646,9 +647,25 @@ deploy_infrastructure() {
   log "Pulling external images..."
   retry_command 3 5 run_compose pull mongodb
   
+  # For development with Chrome sidecar, also pull Chrome image
+  if [ "${DEPLOY_TARGET}" = "development" ] || [ "${DEPLOY_TARGET}" = "dev" ]; then
+    if [ "${CHROME_SIDECAR_ENABLED}" != "false" ] && [ -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" ]; then
+      log "Pulling Chrome sidecar image for development..."
+      retry_command 3 5 run_compose pull chrome || warning "Failed to pull Chrome image, will try to use local"
+    fi
+  fi
+  
+  # Start services based on environment
+  local services_to_start=("mongodb" "whatsapp-service")
+  if [ "${DEPLOY_TARGET}" = "development" ] || [ "${DEPLOY_TARGET}" = "dev" ]; then
+    if [ "${CHROME_SIDECAR_ENABLED}" != "false" ] && [ -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" ]; then
+      services_to_start+=("chrome")
+    fi
+  fi
+  
   if [ "${USE_NO_BUILD:-0}" = "1" ]; then
     log "Using prebuilt images; deploying with --no-build"
-    if retry_command 3 10 run_compose up -d --no-build mongodb whatsapp-service; then
+    if retry_command 3 10 run_compose up -d --no-build "${services_to_start[@]}"; then
       CONTAINERS_STARTED=true
       success "Infrastructure started"
     else
@@ -656,7 +673,7 @@ deploy_infrastructure() {
       exit 1
     fi
   else
-    if retry_command 3 10 run_compose up -d mongodb whatsapp-service; then
+    if retry_command 3 10 run_compose up -d "${services_to_start[@]}"; then
       CONTAINERS_STARTED=true
       success "Infrastructure started"
     else
@@ -674,6 +691,13 @@ wait_for_services() {
   local max_attempts=$((HEALTH_CHECK_TIMEOUT / 10))
   local attempt=0
   local services=("mongodb" "whatsapp-service")
+  
+  # Add Chrome to health check list if it's being used in development
+  if [ "${DEPLOY_TARGET}" = "development" ] || [ "${DEPLOY_TARGET}" = "dev" ]; then
+    if [ "${CHROME_SIDECAR_ENABLED}" != "false" ] && [ -f "${PROJECT_DIR}/docker-compose.chrome.override.yml" ]; then
+      services+=("chrome")
+    fi
+  fi
 
   # Load environment to get the correct port
   if [ -f "$ENV_FILE" ]; then
@@ -979,6 +1003,7 @@ show_menu() {
   echo "7) Check Status"
   echo "8) Cleanup"
   echo "9) Exit"
+  echo "10) Run k6 Performance Tests"
   echo "========================================"
   read -p "Please select an option: " choice
 
@@ -992,6 +1017,22 @@ show_menu() {
     7) check_deployment_status ;;
     8) cleanup ;;
     9) exit 0 ;;
+    10) 
+      echo
+      echo "k6 Performance Testing:"
+      echo "1) Load Test"
+      echo "2) Stress Test"
+      echo "3) Spike Test"
+      echo "4) All Tests"
+      read -p "Select test type: " k6_choice
+      case $k6_choice in
+        1) "${SCRIPT_DIR}/k6-test.sh" load ;;
+        2) "${SCRIPT_DIR}/k6-test.sh" stress ;;
+        3) "${SCRIPT_DIR}/k6-test.sh" spike ;;
+        4) "${SCRIPT_DIR}/k6-test.sh" all ;;
+        *) echo "Invalid k6 test option" ;;
+      esac
+      ;;
     *) echo "Invalid option" && show_menu ;;
   esac
 }
@@ -1059,6 +1100,17 @@ main() {
   cd "$PROJECT_DIR" || { echo "Failed to change to project directory"; exit 1; }
   
   case "${TARGET}" in
+    "k6")
+      # k6 performance testing
+      shift || true
+      if [ -x "${SCRIPT_DIR}/k6-test.sh" ]; then
+        log "Running k6 performance tests..."
+        "${SCRIPT_DIR}/k6-test.sh" "$@"
+      else
+        error "k6-test.sh not found or not executable at ${SCRIPT_DIR}/k6-test.sh"
+        exit 1
+      fi
+      ;;
     "dev"|"development")
       echo "Running development deployment..."
       check_prerequisites
