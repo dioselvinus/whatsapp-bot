@@ -1,61 +1,119 @@
 # WhatsApp Private Messaging Service
 
-Compact README — focused on developer onboarding and the conventions used in this repository.
+<p align="center">
+  <strong>A robust, maintainable service for sending 1:1 private WhatsApp messages like OTPs and notifications, with powerful session management and message history.</strong>
+</p>
 
-Purpose
--------
-A small, maintainable service for sending 1:1 private WhatsApp messages (OTP, notifications) with session management and message history.
+<p align="center">
+  <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="License: MIT"></a>
+</p>
 
-Quick links
------------
-- Conventions: `docs/CONVENTIONS.md`
-- API prefix: `/api/v1`
-- Composed router: `src/routes/api.ts`
+---
 
-Prerequisites
--------------
-- Node 18+
-- MongoDB running locally or reachable via `MONGODB_URI`
+## ✨ Features
 
-Quick start
------------
-1. Install dependencies
+- **📱 Session Management**: Programmatically create, manage, and monitor WhatsApp sessions.
+- **✉️ Message Sending**: Send private messages, OTPs, and notifications reliably.
+- **📜 Message History**: Track sent messages and their delivery status.
+- **🔄 Message Retry**: Automatic and manual retry mechanisms for failed messages.
+- **🔗 Webhooks**: Real-time notifications for message status and session events.
+- **🐳 Dockerized**: Optimized for development, staging, and production environments with Docker.
+- **⚙️ Configurable**: Easily configure the service using environment variables.
 
-   npm install
+## 🚀 Quick Start
 
-2. Create environment file
+### Prerequisites
 
-   cp .env.example .env
-   # Edit `.env` with MONGODB_URI, WEBHOOK_SECRET, etc.
+- **Docker**: `20.10+` and Docker Compose `v2+` (Recommended)
+- **Node.js**: `v18` or higher (Only for local development without Docker)
+- **MongoDB**: A running instance (can be started with Docker)
 
-3. Run in development
+### 1. Clone & Configure
 
-   npm run dev
+```bash
+# Clone the repository
+git clone https://git.phiraka.com/rnd/whatsapp-otp
+cd whatsapp-otp
 
-4. Run tests
+# Create your environment file from the example
+cp .env.example .env
+```
 
-   npm test
+Now, open `.env` and customize the settings, especially `MONGODB_URI`, `SERVICE_PORT`, and any security-related variables.
 
-Project structure (short)
--------------------------
-- src/app/         — app-level wiring (middleware, app router)
-- src/routes/      — domain routes + `api.ts` (composed router)
-- src/controllers/ — controllers + per-endpoint handlers
-- src/services/    — business logic and integrations
-- src/repositories/— DB access (lean types)
-- src/models/      — Mongoose schemas
-- src/dto/         — HTTP request/response DTOs
-- src/types/       — internal/domain types
-- src/utils/       — helpers (logger, validation)
-- src/config/      — `getConfig()` and defaults
+### 2. Run with Docker (Recommended)
 
-Routing and conventions
------------------------
-- Domain routers (messages, sessions) live in `src/routes/*.ts`.
-- `src/routes/api.ts` composes domain routers and exposes `/health` and `/` info endpoints.
-- Mount `api.ts` in the app (the app bootstraps the final router).
-- DTOs are the external HTTP contract; internal `types` are domain shapes. Map domain -> DTO at handler boundary.
+This is the easiest way to get started for any environment.
 
-Configuration
--------------
-Edit `.env` or override environment variables. Primary settings are port, mongo URI, and rate-limit config provided by `src/config/index.ts`.
+- **Development**:
+  ```bash
+  # Starts services with hot-reloading and debug ports enabled
+  docker-compose -f docker-compose.yml -f docker-compose.override.yml up -d --build
+  ```
+
+- **Production**:
+  ```bash
+  # Builds and runs optimized production images
+  docker-compose -f docker-compose.yml -f docker-compose.production.yml up -d --build
+  ```
+
+To view logs:
+```bash
+docker-compose logs -f
+```
+
+To stop services:
+```bash
+docker-compose down
+```
+
+### 3. Local Development (Without Docker)
+
+```bash
+# Install dependencies
+npm install
+
+# Run the development server
+npm run dev
+```
+
+## 🧪 Running Tests
+
+Tests are run using Jest. Ensure you have installed `devDependencies`.
+
+```bash
+# Run tests in watch mode
+npx jest --watch
+
+# Run all tests for CI/CD
+npx jest --ci
+```
+
+## 🛠️ Project Structure
+
+The project follows a modular structure designed for clarity and scalability.
+
+- `src/app/`: Core application wiring (middleware, main router).
+- `src/routes/`: API route definitions (`messages`, `sessions`, etc.).
+- `src/controllers/`: Express request/response handlers.
+- `src/services/`: Business logic and external service integrations.
+- `src/repositories/`: Database access layer.
+- `src/models/`: Mongoose schemas and database models.
+- `src/dto/`: Data Transfer Objects for API contracts.
+- `src/types/`: Internal domain types and interfaces.
+- `src/utils/`: Shared utilities like logging and validation.
+- `src/config/`: Application configuration management.
+
+## 📚 Further Documentation
+
+- **[Developer Conventions](./docs/CONVENTIONS.md)**: Guidelines for contributing to the codebase.
+- **[Deployment Guide](./docs/deployment/DOCKER_DEPLOYMENT_GUIDE.md)**: Detailed instructions for deploying to production.
+- **[Future Roadmap](./docs/future-development-roadmap.md)**: Planned features and improvements.
+
+## 🤝 Contributing
+
+Contributions are welcome! Please read the [Developer Conventions](./docs/CONVENTIONS.md) and submit a pull request.
+
+## 📄 License
+
+This project is licensed under the MIT License. See the [LICENSE](./LICENSE) file for details.
