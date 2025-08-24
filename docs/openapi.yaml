@@ -2,51 +2,77 @@ openapi: 3.0.3
 info:
   title: WhatsApp Private Messaging Service API
   description: |
-    A highly focused and robust WhatsApp service designed exclusively for sending private 1:1 messages 
-    like One-Time Passwords (OTPs) and notifications. This service provides multi-session management, 
-    enterprise-grade reliability, and comprehensive monitoring capabilities.
-    
-    ## Key Features
-    - **Multi-Session Management**: Handle multiple WhatsApp sessions simultaneously
-    - **OTP & Notifications**: Optimized for transactional messaging
-    - **Enterprise Reliability**: Built for high-availability production environments
-    - **Comprehensive Monitoring**: Full logging, metrics, and health checks
-    - **Secure by Design**: Security headers, rate limiting, and input validation
-    
-    ## Authentication
-    This API uses webhook verification for security and API key authentication where configured.
-    
-    ## Rate Limiting
-    API requests are rate-limited to prevent abuse:
-    - 100 requests per minute per IP for session management
-    - 50 requests per minute per IP for message sending
-    
-    ## Webhooks
-    The service supports webhook notifications for message status updates and session events.
-  version: 1.0.0
+    A focused WhatsApp service for sending private 1:1 messages like One-Time Passwords (OTPs)
+    and notifications. This specification documents the current public HTTP API surfaces implemented
+    by the repository.
+
+    **Authentication**: All API endpoints (except health checks) require API key authentication 
+    via the `x-api-key` header. Additionally, you can provide an `x-client-id` header for 
+    per-client rate limiting.
+
+    **Rate Limiting**: The API implements rate limiting based on the configured strategy:
+    - `ip`: Rate limits by IP address
+    - `header`: Rate limits by `x-client-id` header value  
+    - `session`: Rate limits by session ID in request body
+    - `ip+session`: Combined IP and session ID
+    - `header+session`: Combined client ID and session ID
+  version: 2.1.0
   contact:
-    name: WhatsApp Service Team
-    email: support@yourcompany.com
+    name: Phiraka R&D Team
+    email: support@example.com
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
 
 servers:
-  - url: http://localhost:3000/api/v1
-    description: Development server
-  - url: https://your-domain.com/api/v1
-    description: Production server
-
-security:
-  - ApiKeyAuth: []
+  - url: http://{host}:{port}/api/v1
+    description: Environment-configurable API server (change host/port as needed)
+    variables:
+      host:
+        default: "127.0.0.1"
+        description: "API host (override if you change HOST)"
+      port:
+        default: "3000"
+        description: "API port (override if you change PORT in env/docker-compose)"
 
 paths:
+  # API Root
+  /:
+    get:
+      tags:
+        - Service Info
+      summary: Get API information
+      description: Returns basic information about the WhatsApp Private Messaging Service API
+      operationId: getApiInfo
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: API information retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          service:
+                            type: string
+                            example: "WhatsApp Private Messaging Service"
+                          version:
+                            type: string
+                            example: "1.0.0"
+
+  # Health Endpoints (no auth required)
   /health:
     get:
       tags:
         - Health
-      summary: Health check endpoint
-      description: Returns the current health status of the service and its dependencies
+      summary: Liveness check endpoint
+      description: Returns the current health status of the service (fast, lightweight check)
       operationId: healthCheck
       responses:
         '200':
@@ -54,23 +80,125 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HealthResponse'
-              example:
-                status: "healthy"
-                timestamp: "2024-01-15T10:30:00.000Z"
-                services:
-                  database: "connected"
-                  whatsapp: "ready"
-                  redis: "connected"
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          service:
+                            type: string
+                            example: "WhatsApp Private Messaging Service"
+                          version:
+                            type: string
+                            example: "2.1.0"
+                          uptime:
+                            type: integer
+                            description: "Server uptime in seconds"
+                            example: 3600
+
+  /health/ready:
+    get:
+      tags:
+        - Health
+      summary: Readiness check endpoint
+      description: Returns the readiness status including database connectivity
+      operationId: readinessCheck
+      responses:
+        '200':
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                            example: "connected"
+                          database:
+                            type: string
+                            example: "connected"
+        '503':
+          description: Service is not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # Debug Webhook (no auth required)
+  /debug-webhook:
+    get:
+      tags:
+        - Debug
+      summary: Debug webhook endpoint info
+      description: Returns information about the debug webhook endpoint
+      operationId: getDebugWebhookInfo
+      responses:
+        '200':
+          description: Debug webhook info
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Debug webhook endpoint"
+
+    post:
+      tags:
+        - Debug
+      summary: Debug webhook receiver
+      description: Echo webhook POST for debugging formatting, headers and signature
+      operationId: debugWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Webhook received and echoed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      received:
+                        type: object
+                        properties:
+                          headers:
+                            type: object
+                          body:
+                            type: object
 
   /sessions:
     get:
       tags:
         - Sessions
       summary: List all WhatsApp sessions
-      description: Retrieve a list of all active WhatsApp sessions
+      description: Retrieve a list of all known WhatsApp sessions
       operationId: listSessions
+      security:
+        - ApiKeyAuth: []
       parameters:
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
         - name: status
           in: query
           description: Filter sessions by status
@@ -100,7 +228,14 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionListResponse'
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SessionResponse'
 
     post:
       tags:
@@ -108,6 +243,15 @@ paths:
       summary: Create a new WhatsApp session
       description: Initialize a new WhatsApp session for sending messages
       operationId: createSession
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -120,7 +264,12 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionResponse'
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SessionResponse'
         '409':
           description: Session already exists
           content:
@@ -135,6 +284,8 @@ paths:
       summary: Get session information
       description: Retrieve detailed information about a specific WhatsApp session
       operationId: getSession
+      security:
+        - ApiKeyAuth: []
       parameters:
         - name: sessionId
           in: path
@@ -142,14 +293,24 @@ paths:
           description: Unique session identifier
           schema:
             type: string
-            format: uuid
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
       responses:
         '200':
           description: Session information retrieved successfully
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionResponse'
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SessionResponse'
         '404':
           description: Session not found
           content:
@@ -163,6 +324,8 @@ paths:
       summary: Delete a WhatsApp session
       description: Terminate and delete a WhatsApp session
       operationId: deleteSession
+      security:
+        - ApiKeyAuth: []
       parameters:
         - name: sessionId
           in: path
@@ -170,14 +333,109 @@ paths:
           description: Unique session identifier
           schema:
             type: string
-            format: uuid
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
       responses:
         '200':
           description: Session deleted successfully
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Session deleted successfully"
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /sessions/{sessionId}/restart:
+    post:
+      tags:
+        - Sessions
+      summary: Restart a session
+      description: Restart a WhatsApp session (disconnect and reconnect)
+      operationId: restartSession
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Unique session identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session restart initiated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Session restart initiated"
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /sessions/{sessionId}/logout:
+    post:
+      tags:
+        - Sessions
+      summary: Logout from session
+      description: Logout from WhatsApp session while keeping the session active
+      operationId: logoutSession
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Unique session identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session logout successful
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Session logout successful"
         '404':
           description: Session not found
           content:
@@ -192,6 +450,8 @@ paths:
       summary: Get QR code for session authentication
       description: Retrieve the QR code for WhatsApp authentication
       operationId: getSessionQR
+      security:
+        - ApiKeyAuth: []
       parameters:
         - name: sessionId
           in: path
@@ -199,16 +459,220 @@ paths:
           description: Unique session identifier
           schema:
             type: string
-            format: uuid
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
       responses:
         '200':
           description: QR code retrieved successfully
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/QRCodeResponse'
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          qr:
+                            type: string
+                            description: Base64-encoded QR code image
+                          status:
+                            type: string
+                            enum: [qr_ready, authenticated, error]
         '404':
           description: Session not found or QR code not available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # Per-session webhook management (set / update / clear)
+  /sessions/{sessionId}/webhook:
+    get:
+      tags:
+        - Sessions
+      summary: Get session webhook configuration
+      description: Retrieve the current webhook configuration for a session
+      operationId: getSessionWebhook
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Unique session identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Webhook configuration retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/WebhookConfig'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    put:
+      tags:
+        - Sessions
+      summary: Set session webhook configuration
+      description: Set or replace the webhook configuration for a specific session. This will be persisted on the session and used by the webhook dispatcher.
+      operationId: setSessionWebhook
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Unique session identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookConfig'
+      responses:
+        '200':
+          description: Session webhook set successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/WebhookConfig'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    patch:
+      tags:
+        - Sessions
+      summary: Update session webhook configuration
+      description: Partially update fields of the session's webhook configuration.
+      operationId: updateSessionWebhook
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Unique session identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookConfig'
+      responses:
+        '200':
+          description: Session webhook updated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/WebhookConfig'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      tags:
+        - Sessions
+      summary: Clear session webhook configuration
+      description: Remove any per-session webhook configuration so global/webhook defaults will be used.
+      operationId: clearSessionWebhook
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          description: Unique session identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session webhook cleared
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      message:
+                        type: string
+                        example: "Session webhook cleared successfully"
+        '404':
+          description: Session not found
           content:
             application/json:
               schema:
@@ -221,6 +685,15 @@ paths:
       summary: Send a private message
       description: Send a private 1:1 message via WhatsApp (OTP, notification, etc.)
       operationId: sendMessage
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -233,7 +706,12 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MessageResponse'
         '400':
           description: Invalid request data
           content:
@@ -247,21 +725,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
-  /messages/history/{sessionId}:
+  /messages/history:
     get:
       tags:
         - Messages
       summary: Get message history
-      description: Retrieve message history for a specific session
+      description: Retrieve message history for sessions with optional filtering
       operationId: getMessageHistory
+      security:
+        - ApiKeyAuth: []
       parameters:
-        - name: sessionId
-          in: path
-          required: true
-          description: Unique session identifier
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
           schema:
             type: string
-            format: uuid
+        - name: sessionId
+          in: query
+          description: Filter by specific session ID
+          required: false
+          schema:
+            type: string
         - name: page
           in: query
           description: Page number for pagination
@@ -291,20 +776,208 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageHistoryResponse'
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          messages:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/MessageResponse'
+                          pagination:
+                            $ref: '#/components/schemas/PaginationInfo'
+
+  /messages/{messageId}/status:
+    get:
+      tags:
+        - Messages
+      summary: Get message status
+      description: Retrieve the current status of a specific message
+      operationId: getMessageStatus
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          description: Unique message identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Message status retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          messageId:
+                            type: string
+                          status:
+                            $ref: '#/components/schemas/MessageStatus'
+                          timestamp:
+                            type: string
+                            format: date-time
+                          error:
+                            type: string
+                            nullable: true
         '404':
-          description: Session not found
+          description: Message not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /messages/{messageId}/retry:
+    post:
+      tags:
+        - Messages
+      summary: Retry sending a failed message
+      description: Attempt to resend a message that previously failed
+      operationId: retryMessage
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          description: Unique message identifier
+          schema:
+            type: string
+        - name: x-client-id
+          in: header
+          required: false
+          description: Client identifier for rate limiting (optional)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Message retry initiated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          messageId:
+                            type: string
+                          status:
+                            $ref: '#/components/schemas/MessageStatus'
+                          retryAttempt:
+                            type: integer
+        '404':
+          description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '400':
+          description: Message cannot be retried
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /messages/stats:
+    get:
+      tags:
+        - Messages
+      summary: Get message statistics
+      description: Retrieve statistics about message sending activity
+      operationId: getMessageStats
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: x-client-id
+          in: header
+          required: false
+        - name: sessionId
+          in: query
+          description: Filter stats by specific session ID
+          required: false
+          schema:
+            type: string
+        - name: timeframe
+          in: query
+          description: Time frame for statistics
+          required: false
+          schema:
+            type: string
+            enum: [hour, day, week, month]
+            default: day
+      responses:
+        '200':
+          description: Message statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          total:
+                            type: integer
+                            description: Total messages in timeframe
+                          sent:
+                            type: integer
+                            description: Successfully sent messages
+                          failed:
+                            type: integer
+                            description: Failed messages
+                          pending:
+                            type: integer
+                            description: Pending messages
+                          retries:
+                            type: integer
+                            description: Total retry attempts
+                          timeframe:
+                            type: string
+                            description: The requested timeframe
 
 components:
   securitySchemes:
     ApiKeyAuth:
       type: apiKey
       in: header
-      name: X-API-Key
+      name: x-api-key
+      description: API key for authentication. Required for all protected endpoints.
+
+  responses:
+    SessionConflict:
+      description: Session already exists
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            sessionConflictExample:
+              summary: Session already exists (409)
+              value:
+                success: false
+                error: 'Session with ID 550e8400-e29b-41d4-a716-446655440000 already exists'
+                correlationId: 'req-12345'
+                timestamp: '2025-08-21T12:00:00.000Z'
 
   schemas:
     # Basic response schemas
@@ -344,31 +1017,28 @@ components:
           type: string
           description: Request correlation ID for tracking
 
-    # Health check
-    HealthResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessResponse'
-        - type: object
-          required:
-            - status
-            - services
-          properties:
-            status:
-              type: string
-              enum: [healthy, unhealthy, degraded]
-              example: "healthy"
-            services:
-              type: object
-              properties:
-                database:
-                  type: string
-                  example: "connected"
-                whatsapp:
-                  type: string
-                  example: "ready"
-                redis:
-                  type: string
-                  example: "connected"
+    # Pagination
+    PaginationInfo:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: Total number of items
+        page:
+          type: integer
+          description: Current page number
+        limit:
+          type: integer
+          description: Number of items per page
+        totalPages:
+          type: integer
+          description: Total number of pages
+        hasNext:
+          type: boolean
+          description: Whether there are more pages
+        hasPrevious:
+          type: boolean
+          description: Whether there are previous pages
 
     # Enums
     SessionStatus:
@@ -395,14 +1065,28 @@ components:
 
     MessageAck:
       type: integer
-      enum: [-1, 0, 1, 2, 3]
-      description: |
-        WhatsApp acknowledgment status:
-        - -1: Error
-        - 0: Pending
-        - 1: Server received
-        - 2: Device received
-        - 3: Read by recipient
+      enum:
+        - -1  # ACK_ERROR
+        - 0   # ACK_PENDING
+        - 1   # ACK_SERVER
+        - 2   # ACK_DEVICE
+        - 3   # ACK_READ
+        - 4   # ACK_PLAYED
+      description: WhatsApp acknowledgment status
+
+    WebhookEventType:
+      type: string
+      enum:
+        - message.sent
+        - message.delivered
+        - message.read
+        - message.failed
+        - message.received
+        - session.ready
+        - session.disconnected
+        - session.auth_failure
+        - session.qr_received
+      description: Type of webhook event
 
     # Session schemas
     CreateSessionRequest:
@@ -410,22 +1094,15 @@ components:
       properties:
         sessionId:
           type: string
-          format: uuid
-          description: Optional custom session ID (auto-generated if not provided)
+          description: Optional session identifier (auto-generated if not provided)
         webhookUrl:
           type: string
           format: uri
-          description: URL for webhook notifications
+          description: Optional webhook URL for session-specific events
         metadata:
           type: object
           additionalProperties: true
-          description: Additional metadata for the session
-      example:
-        sessionId: "550e8400-e29b-41d4-a716-446655440000"
-        webhookUrl: "https://your-app.com/webhooks/whatsapp"
-        metadata:
-          environment: "production"
-          createdBy: "user-123"
+          description: Optional metadata for the session
 
     SessionInfo:
       type: object
@@ -437,20 +1114,35 @@ components:
       properties:
         sessionId:
           type: string
-          format: uuid
+          description: Unique session identifier
         status:
           $ref: '#/components/schemas/SessionStatus'
         phoneNumber:
           type: string
           description: Associated phone number (available after authentication)
+          nullable: true
         qrCode:
           type: string
           description: Base64 encoded QR code for authentication
+          nullable: true
         isActive:
           type: boolean
         webhookUrl:
           type: string
           format: uri
+          description: Optional per-session webhook URL
+        webhookEvents:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookEventType'
+          description: Events configured for this session's webhook
+        webhookConfigured:
+          type: boolean
+          description: True if a per-session webhook is configured
+        webhookLastUpdated:
+          type: string
+          format: date-time
+          description: When the session webhook was last changed
         metadata:
           type: object
           additionalProperties: true
@@ -504,6 +1196,50 @@ components:
                   format: date-time
                   description: QR code expiration time
 
+    # Webhook configuration
+    WebhookConfig:
+      type: object
+      required:
+        - url
+        - events
+        - isActive
+        - maxRetries
+        - retryDelay
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Webhook URL
+        secret:
+          type: string
+          description: Secret for webhook signature verification
+          nullable: true
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookEventType'
+          description: Events to subscribe to
+        isActive:
+          type: boolean
+          description: Whether webhook is active
+        maxRetries:
+          type: integer
+          description: Maximum retry attempts
+          minimum: 0
+          maximum: 10
+        retryDelay:
+          type: integer
+          description: Retry delay in milliseconds
+          minimum: 100
+        caPem:
+          type: string
+          description: Optional PEM formatted CA to trust for this webhook
+          nullable: true
+        sslSkipVerify:
+          type: boolean
+          description: If true, skip TLS certificate verification for this webhook
+          nullable: true
+
     # Message schemas
     SendMessageRequest:
       type: object
@@ -513,33 +1249,28 @@ components:
       properties:
         to:
           type: string
-          pattern: '^[0-9]+@c\.us$'
-          description: Recipient WhatsApp ID (format: phoneNumber@c.us)
-          example: "6281234567890@c.us"
+          description: Recipient WhatsApp ID (e.g., 62812xxxx@c.us)
+          pattern: '^[0-9]+@c\\.us$'
         text:
           type: string
-          maxLength: 4096
           description: Message content
-          example: "Your OTP is: 123456"
+          maxLength: 4096
         sessionId:
           type: string
-          format: uuid
-          description: Session ID to use (auto-selected if not provided)
+          description: Optional session ID (uses default if not provided)
         correlationId:
           type: string
-          description: Custom correlation ID for tracking
-          example: "otp-request-12345"
+          description: Optional correlation ID for tracking
         templateId:
           type: string
-          format: uuid
-          description: Message template ID (if using templates)
+          description: Optional template ID for template-based messages
         templateVariables:
           type: object
           additionalProperties:
             type: string
           description: Variables for template substitution
 
-    PrivateMessage:
+    MessageResponse:
       type: object
       required:
         - messageId
@@ -551,15 +1282,16 @@ components:
       properties:
         messageId:
           type: string
-          format: uuid
+          description: Unique message identifier
         sessionId:
           type: string
-          format: uuid
+          description: Session ID that sent the message
         to:
           type: string
-          pattern: '^[0-9]+@c\.us$'
+          description: Recipient WhatsApp ID
         text:
           type: string
+          description: Message content
         status:
           $ref: '#/components/schemas/MessageStatus'
         ack:
@@ -567,75 +1299,49 @@ components:
         sentAt:
           type: string
           format: date-time
+          description: Timestamp when message was sent
         deliveredAt:
           type: string
           format: date-time
+          description: Timestamp when message was delivered
+          nullable: true
         readAt:
           type: string
           format: date-time
+          description: Timestamp when message was read
+          nullable: true
         correlationId:
           type: string
+          description: Correlation ID for tracking
+          nullable: true
         templateId:
           type: string
-          format: uuid
+          description: Template ID if message was sent using a template
+          nullable: true
         templateVariables:
           type: object
           additionalProperties:
             type: string
+          description: Variables used in template substitution
+          nullable: true
         error:
-          type: string
-          description: Error message if status is 'failed'
-
-    MessageResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessResponse'
-        - type: object
-          required:
-            - data
+          type: object
+          description: Error information if message failed
+          nullable: true
           properties:
-            data:
-              $ref: '#/components/schemas/PrivateMessage'
-
-    MessageHistoryResponse:
-      allOf:
-        - $ref: '#/components/schemas/SuccessResponse'
-        - type: object
-          required:
-            - data
-          properties:
-            data:
-              type: object
-              required:
-                - messages
-                - total
-                - page
-                - limit
-                - totalPages
-                - hasNext
-                - hasPrevious
-              properties:
-                messages:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/PrivateMessage'
-                total:
-                  type: integer
-                  description: Total number of messages
-                page:
-                  type: integer
-                  description: Current page number
-                limit:
-                  type: integer
-                  description: Messages per page
-                totalPages:
-                  type: integer
-                  description: Total number of pages
-                hasNext:
-                  type: boolean
-                  description: Whether there are more pages
-                hasPrevious:
-                  type: boolean
-                  description: Whether there are previous pages
+            code:
+              type: string
+              description: Error code
+            message:
+              type: string
+              description: Error message
+            timestamp:
+              type: string
+              format: date-time
+              description: Timestamp when error occurred
+            retryable:
+              type: boolean
+              description: Whether the error is retryable
 
 tags:
   - name: Health

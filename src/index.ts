@@ -9,6 +9,7 @@ import express, { Application, Request, Response } from 'express';
 import { getConfig } from './config/index';
 import { DatabaseManager } from './models/index';
 import { Logger } from './utils/logger';
+import { setupSwagger } from './config/swagger';
 // import { WhatsAppService } from './services/whatsapp.service';
 // Try importing the full routes now that auth middleware is fixed
 import apiRoutes from './app/routes';
@@ -35,6 +36,10 @@ class App {
     this.app = express();
     // Centralized middleware initialization (security, cors, rate-limiting, parsers, logging)
     initializeMiddleware(this.app, this.config, this.logger);
+    
+    // Setup Swagger documentation
+    setupSwagger(this.app);
+    
     this.initializeRoutes();
     this.initializeErrorHandling();
   }
