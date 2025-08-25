@@ -4,26 +4,27 @@
 # ============================================================================
 # Base Stage - Common dependencies and setup
 # ============================================================================
-FROM node:20-alpine AS base
+FROM node:20-bullseye-slim AS base
 
 # Build-time flag to include Chromium and heavy browser deps (default false to keep images small)
 ARG INCLUDE_CHROME=true
 
 # Install system dependencies required for all environments (minimal by default)
-RUN apk add --no-cache \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     # Build tools for native modules
     python3 \
     make \
-    g++ \
+    build-essential \
     # Utilities
     curl \
     wget \
     dumb-init \
-    && rm -rf /var/cache/apk/*
+    && rm -rf /var/lib/apt/lists/*
 
 # Optionally install Chromium and related libs when INCLUDE_CHROME=true
 RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
-      apk add --no-cache chromium nss freetype freetype-dev harfbuzz ttf-freefont udev && \
+      apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation libxss1 libappindicator3-1 libasound2 libatk-bridge2.0-0 libgtk-3-0 && \
+      rm -rf /var/lib/apt/lists/* && \
       echo "Chromium and browser libs installed"; \
     else \
       echo "Chromium not included in this build (INCLUDE_CHROME is false)"; \
@@ -31,13 +32,13 @@ RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
 
 # Configure Puppeteer to use system Chromium when present
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     XDG_CONFIG_HOME=/home/whatsapp/.config \
     XDG_CACHE_HOME=/home/whatsapp/.cache
 
 # Create non-root user for security
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S whatsapp -u 1001 -G nodejs -h /home/whatsapp && \
+RUN groupadd -g 1001 nodejs && \
+    useradd -r -u 1001 -g nodejs -d /home/whatsapp -s /bin/bash whatsapp && \
     mkdir -p $XDG_CONFIG_HOME $XDG_CACHE_HOME /app && \
     chown -R whatsapp:nodejs $XDG_CONFIG_HOME $XDG_CACHE_HOME /app
 
@@ -85,9 +86,10 @@ ENV NODE_ENV=development \
     # Enable debugging
     NODE_OPTIONS="--inspect=0.0.0.0:9229"
 
-# Ensure npm and bash are available in the development image (some alpine variants may not expose them to non-root users)
+# Ensure npm and bash are available in the development image
 # Install npm and bash package managers if missing and ensure /usr/local/bin is in PATH
-RUN apk add --no-cache npm bash || true && \
+RUN apt-get update && apt-get install -y --no-install-recommends npm bash && \
+    rm -rf /var/lib/apt/lists/* && \
     if [ -x "/usr/local/bin/npm" ]; then echo "npm available at /usr/local/bin/npm"; else ln -s "$(which npm || true)" /usr/local/bin/npm || true; fi && \
     if [ -x "/bin/bash" ]; then echo "bash available at /bin/bash"; fi
 ENV PATH="/usr/local/bin:$PATH"
@@ -105,7 +107,8 @@ RUN mkdir -p \
     && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads
 
 # Install su-exec to allow privilege drop in entrypoint
-RUN apk add --no-cache su-exec
+RUN apt-get update && apt-get install -y --no-install-recommends su-exec && \
+    rm -rf /var/lib/apt/lists/*
 
 # Switch to non-root user
 USER whatsapp
@@ -130,11 +133,12 @@ CMD ["npm", "run", "dev"]
 FROM base AS production
 
 # Install additional production tools
-RUN apk add --no-cache \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     xvfb \
     tzdata \
     su-exec \
+    && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
 
 # Set production environment variables
