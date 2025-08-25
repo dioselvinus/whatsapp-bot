@@ -58,11 +58,12 @@ COPY package.json package-lock.json* ./
 # Install build dependencies, run npm ci (with unsafe-perm) and then remove build deps
 ENV NPM_CONFIG_UNSAFE_PERM=1
 RUN set -eux; \
-    APK_REPOS="$ALPINE_REPO_MAIN $ALPINE_REPO_COMMUNITY"; \
+    APK_REPOS_MAIN="${ALPINE_REPO_MAIN}"; \
+    APK_REPOS_COMM="${ALPINE_REPO_COMMUNITY}"; \
     APK_PKGS="build-base python3 make g++"; \
     # Install build deps (retry to tolerate transient mirrors)
     for i in 1 2 3; do \
-      apk add --no-cache --repository ${ALPINE_REPO_MAIN} --repository ${ALPINE_REPO_COMMUNITY} $APK_PKGS && break || { echo "apk add failed (attempt $i), retrying..."; sleep 2; }; \
+      apk add --no-cache --repository "${APK_REPOS_MAIN}" --repository "${APK_REPOS_COMM}" ${APK_PKGS} && break || { echo "apk add failed (attempt $i), retrying..."; sleep 2; }; \
     done; \
     # If package-lock.json exists prefer npm ci; otherwise fall back to npm install
     if [ -f package-lock.json ]; then \
