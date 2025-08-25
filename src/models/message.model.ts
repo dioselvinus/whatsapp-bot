@@ -29,7 +29,7 @@ const messageSchema = new Schema<MessageDocument>({
   maskedText: { type: String, default: undefined },
   protectedFragments: [{ originalType: { type: String, required: true }, placeholder: { type: String, required: true }, hash: { type: String, default: undefined }, algo: { type: String, default: undefined }, createdAt: { type: Date, default: Date.now } }],
   status: { type: String, enum: Object.values(MessageStatus), required: true, index: true },
-  ack: { type: Number, enum: Object.values(MessageAck), default: undefined },
+  ack: { type: Number, default: undefined },
   sentAt: { type: Date, default: Date.now },
   deliveredAt: { type: Date, default: undefined },
   readAt: { type: Date, default: undefined },

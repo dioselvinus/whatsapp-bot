@@ -1,6 +1,6 @@
 import { Client } from 'whatsapp-web.js';
 import { createMessage, saveMessage, updateMessageById } from '../../repositories/message.repository';
-import { MessageAck, MessageError, MessageStatus, PrivateMessage, WebhookEventType } from '../../types';
+import { MessageError, MessageStatus, PrivateMessage, WebhookEventType } from '../../types';
 import { detectAndRedactSensitive } from '../../utils/sensitivity';
 import { SendMessageOptions } from '../../types/service';
 import { Logger } from '../../utils/logger';
@@ -8,21 +8,20 @@ import { resolveTemplateContent } from './template-resolver';
 import type { AppConfig } from '../../types';
 
 // Helper function to convert WhatsApp Web.js acknowledgment values to our enum
-const convertAckToNumber = (ack: unknown): MessageAck => {
-  if (typeof ack === 'number') return ack as MessageAck;
-  if (typeof ack === 'string') {
-    switch (ack) {
-      case 'ACK_ERROR': return MessageAck.ACK_ERROR;
-      case 'ACK_PENDING': return MessageAck.ACK_PENDING;
-      case 'ACK_SERVER': return MessageAck.ACK_SERVER;
-      case 'ACK_DEVICE': return MessageAck.ACK_DEVICE;
-      case 'ACK_READ': return MessageAck.ACK_READ;
-      case 'ACK_PLAYED': return MessageAck.ACK_PLAYED;
-      default: return MessageAck.ACK_PENDING;
-    }
+function convertAckToNumber(ack: any): number {
+  if (typeof ack === 'number') return ack;
+  
+  // Convert string enum names to numeric values
+  switch (ack) {
+      case 'ACK_ERROR': return -1;
+      case 'ACK_PENDING': return 0;
+      case 'ACK_SERVER': return 1;
+      case 'ACK_DEVICE': return 2;
+      case 'ACK_READ': return 3;
+      case 'ACK_PLAYED': return 4;
+      default: return 0; // Default to ACK_PENDING
   }
-  return MessageAck.ACK_PENDING;
-};
+}
 
 export interface MessageSenderDeps {
   logger: Logger;
@@ -72,7 +71,7 @@ export class MessageSender {
       to,
       text: storedText,
       status: MessageStatus.PENDING,
-      ack: MessageAck.ACK_PENDING,
+      ack: 0, // MessageAck.ACK_PENDING = 0
       sentAt: now,
       correlationId: options.correlationId,
       templateId: options.templateId,

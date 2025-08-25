@@ -2,7 +2,6 @@ import type { LeanMessage } from '../../../types/messages';
 import type { PrivateMessage } from '../../../types';
 import type { MessageInfoResponseDto } from '../../../dto/messages';
 import { MessageStatus } from '../../../types';
-import { MessageAck } from '../../../types';
 
 /**
  * Map a DB-lean message or internal PrivateMessage to the public DTO used by
@@ -24,7 +23,7 @@ export function mapMessageToDto(msg: LeanMessage | PrivateMessage): MessageInfoR
     to: (msg as any).to,
     text: (msg as any).isSensitive && (msg as any).maskedText ? (msg as any).maskedText : (msg as any).text || '',
     status: (msg as any).status as unknown as MessageStatus,
-    ack: ((msg as any).ack as unknown as MessageAck) || (MessageAck.ACK_PENDING as unknown as MessageAck),
+    ack: ((msg as any).ack as number) || 0, // Default to ACK_PENDING (0)
     sentAt: sentAtIso
   };
 

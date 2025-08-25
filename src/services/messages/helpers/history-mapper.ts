@@ -1,6 +1,6 @@
 import { LeanMessage } from '../../../types/messages';
 import { PrivateMessage } from '../../../types';
-import { MessageStatus, MessageAck } from '../../../types';
+import { MessageStatus } from '../../../types';
 
 export function mapDocToPrivateMessage(lm: LeanMessage): PrivateMessage {
   const displayText = lm.isSensitive && lm.maskedText ? lm.maskedText : lm.text;
@@ -10,7 +10,7 @@ export function mapDocToPrivateMessage(lm: LeanMessage): PrivateMessage {
     to: lm.to,
     text: displayText,
     status: lm.status as MessageStatus,
-    ack: (lm.ack as MessageAck) || (MessageAck.ACK_PENDING as unknown as number),
+    ack: (lm.ack as number) || 0, // Default to ACK_PENDING (0)
     sentAt: lm.sentAt,
     ...(lm.deliveredAt && { deliveredAt: lm.deliveredAt }),
     ...(lm.readAt && { readAt: lm.readAt }),

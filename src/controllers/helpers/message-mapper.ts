@@ -1,12 +1,12 @@
 import { PrivateMessage } from '../../types';
-import { MessageAck, MessageStatus } from '../../types';
+import { MessageStatus } from '../../types';
 
 export const mapHistoryItemToDto = (m: PrivateMessage) => ({
   messageId: m.messageId,
   to: m.to,
   text: m.text,
   status: m.status as unknown as MessageStatus,
-  ack: (m.ack as MessageAck) || MessageAck.ACK_PENDING,
+  ack: (m.ack as number) || 0, // Default to ACK_PENDING (0)
   sessionId: m.sessionId,
   sentAt: (m.sentAt as Date).toISOString(),
   ...(m.deliveredAt && { deliveredAt: (m.deliveredAt as Date).toISOString() }),
@@ -18,7 +18,7 @@ export const mapHistoryItemToDto = (m: PrivateMessage) => ({
 export const mapMessageToStatusDto = (message: { _id: { toString(): string } | string; status: string; ack?: number; sentAt: Date; deliveredAt?: Date; readAt?: Date; error?: { message?: string }; retryCount?: number; isSensitive?: boolean; maskedText?: string; text?: string; sensitiveCategory?: string }) => ({
   id: typeof message._id === 'string' ? message._id : message._id.toString(),
   status: message.status as MessageStatus,
-  ack: message.ack as MessageAck,
+  ack: message.ack as number,
   sentAt: message.sentAt.toISOString(),
   ...(message.deliveredAt && { deliveredAt: message.deliveredAt.toISOString() }),
   ...(message.readAt && { readAt: message.readAt.toISOString() }),
