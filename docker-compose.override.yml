@@ -8,11 +8,10 @@ services:
     restart: unless-stopped
     ports:
       - "27017:27017"  # Expose for development tools
-    # Disable authentication for development simplicity
-    # environment:
-    #   MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
-    #   MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
-    #   MONGO_INITDB_DATABASE: ${MONGO_DB_NAME}
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME}
 
   # WhatsApp Service Development Configuration
   whatsapp-service:
@@ -31,6 +30,10 @@ services:
     ports:
       - "${SERVICE_PORT:-3000}:3000"
       - "9229:9229"   # Debug port for Node.js inspection
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
+    shm_size: 512M
     volumes:
       # Enable hot reloading
       - .:/app

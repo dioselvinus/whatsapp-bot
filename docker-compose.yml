@@ -27,7 +27,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: development  # Default to development target
+      target: production  # Default to development target
     container_name: whatsapp-service
     networks:
       - whatsapp_network
@@ -40,10 +40,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
-    dns:
-      - 8.8.8.8
-      - 8.8.4.4
-    shm_size: 512M
 
 # Shared Networks
 networks:

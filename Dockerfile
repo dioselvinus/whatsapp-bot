@@ -9,18 +9,78 @@ FROM node:20-alpine AS base
 # Build-time flag to include Chromium and heavy browser deps (default false to keep images small)
 ARG INCLUDE_CHROME=false
 
+# Configure multiple Alpine mirrors for redundancy
+RUN set -eux; \
+    # Setup alternative Alpine mirrors for better reliability
+    echo "Setting up Alpine repository mirrors..."; \
+    cp /etc/apk/repositories /etc/apk/repositories.backup; \
+    # Try multiple mirrors in order of preference
+    { \
+      echo "https://mirror.leaseweb.com/alpine/v3.22/main"; \
+      echo "https://mirror.leaseweb.com/alpine/v3.22/community"; \
+      echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/main"; \
+      echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/community"; \
+      echo "https://alpine.global.ssl.fastly.net/alpine/v3.22/main"; \
+      echo "https://alpine.global.ssl.fastly.net/alpine/v3.22/community"; \
+      echo "https://mirrors.edge.kernel.org/alpine/v3.22/main"; \
+      echo "https://mirrors.edge.kernel.org/alpine/v3.22/community"; \
+    } > /etc/apk/repositories
+
 # Install system dependencies required for all environments (minimal by default)
 RUN set -eux; \
-    # Update package index first, then install packages with retry logic
-    for i in 1 2 3; do \
-      apk update && apk add --no-cache build-base python3 curl wget dumb-init && break || { echo "apk add failed (attempt $i) — retrying..."; sleep 3; }; \
+    # Enhanced retry logic with exponential backoff and mirror fallback
+    echo "Installing base system dependencies..."; \
+    success=false; \
+    for attempt in 1 2 3 4 5; do \
+      echo "Attempt $attempt of 5..."; \
+      if apk update --no-cache && apk add --no-cache build-base python3 curl wget dumb-init; then \
+        success=true; \
+        break; \
+      else \
+        echo "Failed attempt $attempt"; \
+        if [ $attempt -lt 5 ]; then \
+          sleep_time=$((attempt * 3)); \
+          echo "Waiting ${sleep_time} seconds before retry..."; \
+          sleep $sleep_time; \
+          # Try fallback to original repositories on later attempts
+          if [ $attempt -ge 3 ]; then \
+            echo "Trying fallback repositories..."; \
+            cp /etc/apk/repositories.backup /etc/apk/repositories; \
+          fi; \
+        fi; \
+      fi; \
     done; \
-    rm -rf /var/cache/apk/*
+    if [ "$success" = "false" ]; then \
+      echo "All attempts failed. Package installation unsuccessful."; \
+      echo "Final repository configuration:"; \
+      cat /etc/apk/repositories; \
+      exit 1; \
+    fi; \
+    rm -rf /var/cache/apk/* /etc/apk/repositories.backup
 
 # Optionally install Chromium and related libs when INCLUDE_CHROME=true
 RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
-      apk add --no-cache chromium nss freetype freetype-dev harfbuzz ttf-freefont udev && \
-      echo "Chromium and browser libs installed"; \
+      echo "Installing Chromium and browser dependencies..."; \
+      success=false; \
+      for attempt in 1 2 3; do \
+        echo "Chromium install attempt $attempt of 3..."; \
+        if apk add --no-cache chromium nss freetype freetype-dev harfbuzz ttf-freefont udev; then \
+          success=true; \
+          echo "Chromium and browser libs installed successfully"; \
+          break; \
+        else \
+          echo "Chromium install failed attempt $attempt"; \
+          if [ $attempt -lt 3 ]; then \
+            sleep_time=$((attempt * 2)); \
+            echo "Waiting ${sleep_time} seconds before retry..."; \
+            sleep $sleep_time; \
+          fi; \
+        fi; \
+      done; \
+      if [ "$success" = "false" ]; then \
+        echo "Chromium installation failed after all retries"; \
+        exit 1; \
+      fi; \
     else \
       echo "Chromium not included in this build (INCLUDE_CHROME is false)"; \
     fi
