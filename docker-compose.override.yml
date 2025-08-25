@@ -18,9 +18,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      network: "host"
       target: development  # Use development stage
       args:
-        - INCLUDE_CHROME=false # For development, connect to the external chrome service
+        - INCLUDE_CHROME=true # For development, connect to the external chrome service
     restart: unless-stopped
     env_file:
       - .env
