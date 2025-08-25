@@ -93,7 +93,7 @@ export class MessageSender {
       const sent = await client.sendMessage(to, finalText);
 
       await updateMessageById(String(((savedPending as unknown) as { _id?: unknown })._id), {
-        $set: { messageId: sent.id.id, status: MessageStatus.SENT, ack: MessageAck.ACK_SERVER, retryCount: 0 }
+        $set: { messageId: sent.id.id, status: MessageStatus.SENT, ack: 1, retryCount: 0 }
       }).exec();
 
       this.emit('message:sent', {
@@ -101,7 +101,7 @@ export class MessageSender {
         timestamp: now,
         sessionId,
         correlationId: options.correlationId,
-        data: { messageId: sent.id.id, to, text: finalText, status: MessageStatus.SENT, ack: MessageAck.ACK_SERVER }
+        data: { messageId: sent.id.id, to, text: finalText, status: MessageStatus.SENT, ack: 1 }
       });
 
       this.logger.info(`Message sent (dbId=${pendingDbId} waId=${sent.id.id}) to ${to} via session ${sessionId}`);
@@ -112,7 +112,7 @@ export class MessageSender {
         to,
         text: sensitivity.isSensitive ? maskedText : finalText,
         status: MessageStatus.SENT,
-        ack: MessageAck.ACK_SERVER,
+        ack: 1,
         sentAt: (((savedPending as unknown) as { sentAt?: Date }).sentAt) || now,
         ...(options.correlationId && { correlationId: options.correlationId }),
         ...(options.templateId && { templateId: options.templateId }),
