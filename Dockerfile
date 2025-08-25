@@ -10,16 +10,25 @@ FROM node:20-bullseye-slim AS base
 ARG INCLUDE_CHROME=true
 
 # Install system dependencies required for all environments (minimal by default)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    # Build tools for native modules
-    python3 \
-    make \
-    build-essential \
-    # Utilities
-    curl \
-    wget \
-    dumb-init \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        # Build tools for native modules
+        python3 \
+        make \
+        build-essential \
+        # Utilities
+        curl \
+        wget \
+        dumb-init; \
+    # Try to install gosu via apt where available, otherwise download the official binary
+    if ! apt-get install -y --no-install-recommends gosu; then \
+        dpkgArch="$(dpkg --print-architecture | awk -F- '{ print $NF }')"; \
+        gosuVersion="1.16"; \
+        curl -fsSL -o /usr/local/bin/gosu "https://github.com/tianon/gosu/releases/download/${gosuVersion}/gosu-${dpkgArch}"; \
+        chmod +x /usr/local/bin/gosu; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 
 # Optionally install Chromium and related libs when INCLUDE_CHROME=true
 RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
@@ -107,8 +116,7 @@ RUN mkdir -p \
     && chown whatsapp:nodejs .wwebjs_auth .wwebjs_cache logs tmp uploads
 
 # Install su-exec to allow privilege drop in entrypoint
-RUN apt-get update && apt-get install -y --no-install-recommends su-exec && \
-    rm -rf /var/lib/apt/lists/*
+RUN true
 
 # Switch to non-root user
 USER whatsapp
@@ -137,7 +145,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     xvfb \
     tzdata \
-    su-exec \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
 
