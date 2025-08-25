@@ -7,6 +7,23 @@ import { Logger } from '../../utils/logger';
 import { resolveTemplateContent } from './template-resolver';
 import type { AppConfig } from '../../types';
 
+// Helper function to convert WhatsApp Web.js acknowledgment values to our enum
+const convertAckToNumber = (ack: unknown): MessageAck => {
+  if (typeof ack === 'number') return ack as MessageAck;
+  if (typeof ack === 'string') {
+    switch (ack) {
+      case 'ACK_ERROR': return MessageAck.ACK_ERROR;
+      case 'ACK_PENDING': return MessageAck.ACK_PENDING;
+      case 'ACK_SERVER': return MessageAck.ACK_SERVER;
+      case 'ACK_DEVICE': return MessageAck.ACK_DEVICE;
+      case 'ACK_READ': return MessageAck.ACK_READ;
+      case 'ACK_PLAYED': return MessageAck.ACK_PLAYED;
+      default: return MessageAck.ACK_PENDING;
+    }
+  }
+  return MessageAck.ACK_PENDING;
+};
+
 export interface MessageSenderDeps {
   logger: Logger;
   emit: (event: string, payload: unknown) => boolean;
@@ -124,7 +141,7 @@ export class MessageSender {
       isSensitive: !!msg.isSensitive,
       maskedText: msg.maskedText,
       status: msg.status as MessageStatus,
-      ack: msg.ack as MessageAck,
+      ack: convertAckToNumber(msg.ack),
       sessionId: msg.sessionId,
       sentAt: msg.sentAt,
       deliveredAt: msg.deliveredAt,
