@@ -118,6 +118,10 @@ RUN mkdir -p \
 # Install su-exec to allow privilege drop in entrypoint
 RUN true
 
+# Use dumb-init for proper signal handling and our entrypoint to setup mounts
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 # Switch to non-root user
 USER whatsapp
 
@@ -127,10 +131,6 @@ EXPOSE 3000 9229
 # Development health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD curl -f http://localhost:3000/api/v1/health || exit 1
-
-# Use dumb-init for proper signal handling and our entrypoint to setup mounts
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/docker-entrypoint.sh"]
 
 # Start with ts-node-dev for hot reloading
@@ -189,6 +189,10 @@ RUN mkdir -p \
 RUN chmod -R 550 dist/ && \
     chmod 440 package*.json
 
+# Process management and signal handling
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 # Switch to non-root user for security
 USER whatsapp
 
@@ -198,10 +202,6 @@ EXPOSE 3000
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -fsS http://localhost:3000/api/v1/health || exit 1
-
-# Process management and signal handling
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/docker-entrypoint.sh"]
 
 # Start application
