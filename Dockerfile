@@ -10,16 +10,13 @@ FROM node:20-alpine AS base
 ARG INCLUDE_CHROME=false
 
 # Install system dependencies required for all environments (minimal by default)
-RUN apk add --no-cache \
-    # Build tools for native modules
-    python3 \
-    make \
-    g++ \
-    # Utilities
-    curl \
-    wget \
-    dumb-init \
-    && rm -rf /var/cache/apk/*
+RUN set -eux; \
+    REPOS="https://dl-cdn.alpinelinux.org/alpine/v3.22/main https://dl-cdn.alpinelinux.org/alpine/v3.22/community"; \
+    APK_PKGS="build-base python3 curl wget dumb-init"; \
+    for i in 1 2 3; do \
+      apk add --no-cache --repository ${REPOS%% *} --repository ${REPOS##*} $APK_PKGS && break || { echo "apk add failed (attempt $i) — retrying..."; sleep 2; }; \
+    done; \
+    rm -rf /var/cache/apk/*
 
 # Optionally install Chromium and related libs when INCLUDE_CHROME=true
 RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
