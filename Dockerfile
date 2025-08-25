@@ -159,8 +159,12 @@ ENV NODE_ENV=production \
 
 # Copy package files (explicit) and install production dependencies only
 COPY package.json package-lock.json* ./
-# Use npm ci in production to install exactly from package-lock.json
-RUN npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
+# Use npm ci when a lockfile exists; fall back to npm install otherwise so builds succeed without package-lock.json
+RUN if [ -f package-lock.json ]; then \
+      npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund; \
+    else \
+      npm install --omit=dev --legacy-peer-deps --no-audit --no-fund; \
+    fi && \
     npm cache clean --force
 
 # Copy built application from builder stage
