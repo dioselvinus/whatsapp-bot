@@ -117,10 +117,38 @@ COPY package.json package-lock.json* ./
 # Install build dependencies, run npm ci (with unsafe-perm) and then remove build deps
 ENV NPM_CONFIG_UNSAFE_PERM=1
 RUN set -eux; \
-    # Install build deps using default repositories with retry
-    for i in 1 2 3; do \
-      apk update && apk add --no-cache build-base python3 make g++ && break || { echo "apk add failed (attempt $i), retrying..."; sleep 3; }; \
+    # Enhanced build deps installation with immediate fallback to working mirror
+    echo "Installing Node.js build dependencies..."; \
+    success=false; \
+    # First, try to use only the working mirror we identified
+    echo "Using only working mirror: mirrors.edge.kernel.org"; \
+    echo "https://mirrors.edge.kernel.org/alpine/v3.22/main" > /etc/apk/repositories; \
+    echo "https://mirrors.edge.kernel.org/alpine/v3.22/community" >> /etc/apk/repositories; \
+    for attempt in 1 2 3 4 5; do \
+      echo "Build deps install attempt $attempt of 5..."; \
+      if apk update --no-cache && apk add --no-cache build-base python3 make g++; then \
+        success=true; \
+        echo "Build dependencies installed successfully on attempt $attempt"; \
+        break; \
+      else \
+        echo "Build deps install failed attempt $attempt"; \
+        if [ $attempt -lt 5 ]; then \
+          sleep_time=$((attempt * 2)); \
+          echo "Waiting ${sleep_time} seconds before retry..."; \
+          sleep $sleep_time; \
+          # Clear APK cache and try again
+          rm -rf /var/cache/apk/*; \
+        fi; \
+      fi; \
     done; \
+    if [ "$success" = "false" ]; then \
+      echo "Build dependencies installation failed after all retries"; \
+      echo "Repository status:"; \
+      cat /etc/apk/repositories; \
+      echo "Available packages:"; \
+      apk search build-base 2>/dev/null || echo "Cannot search packages - repository access failed"; \
+      exit 1; \
+    fi; \
     # If package-lock.json exists prefer npm ci; otherwise fall back to npm install
     if [ -f package-lock.json ]; then \
       echo "package-lock.json found: using npm ci"; \
