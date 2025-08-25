@@ -48,18 +48,49 @@ RUN if [ ! -L /usr/bin/chromium-browser ]; then ln -sf /usr/bin/chromium /usr/bi
 # ============================================================================
 FROM base AS dependencies
 
-# Copy package files
+# Use explicit repositories and install build deps only in this stage
+ARG ALPINE_REPO_MAIN=https://dl-cdn.alpinelinux.org/alpine/v3.22/main
+ARG ALPINE_REPO_COMMUNITY=https://dl-cdn.alpinelinux.org/alpine/v3.22/community
+
+# Copy package manifests first for proper layer caching
 COPY package.json package-lock.json* ./
 
-# Install all dependencies (dev + prod for flexibility)
-# Use npm ci when possible and enable unsafe-perm for containerized installs.
-# Fallback to npm install if npm ci fails (some npm versions have issues in certain environments).
+# Install build dependencies, run npm ci (with unsafe-perm) and then remove build deps
 ENV NPM_CONFIG_UNSAFE_PERM=1
-RUN if npm ci --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true; then \
-      npm cache clean --force; \
+RUN set -eux; \
+    APK_REPOS="$ALPINE_REPO_MAIN $ALPINE_REPO_COMMUNITY"; \
+    APK_PKGS="build-base python3 make g++"; \
+    # Install build deps (retry to tolerate transient mirrors)
+    for i in 1 2 3; do \
+      apk add --no-cache --repository ${ALPINE_REPO_MAIN} --repository ${ALPINE_REPO_COMMUNITY} $APK_PKGS && break || { echo "apk add failed (attempt $i), retrying..."; sleep 2; }; \
+    done; \
+    # If package-lock.json exists prefer npm ci; otherwise fall back to npm install
+    if [ -f package-lock.json ]; then \
+      echo "package-lock.json found: using npm ci"; \
+      for i in 1 2 3; do \
+        if npm ci --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true; then \
+          npm cache clean --force; \
+          break; \
+        else \
+          echo "npm ci failed (attempt $i), retrying..."; sleep 2; \
+          if [ $i -eq 3 ]; then echo "npm ci failed after retries"; exit 1; fi; \
+        fi; \
+      done; \
     else \
-      npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true && npm cache clean --force; \
-    fi
+      echo "package-lock.json not found: using npm install"; \
+      for i in 1 2 3; do \
+        if npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true; then \
+          npm cache clean --force; \
+          break; \
+        else \
+          echo "npm install failed (attempt $i), retrying..."; sleep 2; \
+          if [ $i -eq 3 ]; then echo "npm install failed after retries"; exit 1; fi; \
+        fi; \
+      done; \
+    fi; \
+    # Remove build-time packages to reduce final image when copying node_modules to subsequent stages
+    apk del --purge build-base python3 make g++ || true; \
+    rm -rf /var/cache/apk/* /root/.npm/_cacache || true
 
 # ============================================================================
 # Builder Stage - Build the application
