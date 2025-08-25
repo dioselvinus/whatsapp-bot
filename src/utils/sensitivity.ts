@@ -25,7 +25,7 @@ const hashValue = (value: string): string => {
   if (cfg.sensitivity.hashAlgo === 'bcrypt') {
     // Lazy import to avoid cost if not used
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const bcrypt = require('bcryptjs');
+    const bcrypt = require('bcrypt');
     const salt = bcrypt.genSaltSync(cfg.sensitivity.bcryptRounds);
     return bcrypt.hashSync(value, salt);
   }
