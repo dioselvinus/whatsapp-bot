@@ -11,10 +11,9 @@ ARG INCLUDE_CHROME=false
 
 # Install system dependencies required for all environments (minimal by default)
 RUN set -eux; \
-    REPOS="https://dl-cdn.alpinelinux.org/alpine/v3.22/main https://dl-cdn.alpinelinux.org/alpine/v3.22/community"; \
-    APK_PKGS="build-base python3 curl wget dumb-init"; \
+    # Update package index first, then install packages with retry logic
     for i in 1 2 3; do \
-      apk add --no-cache --repository ${REPOS%% *} --repository ${REPOS##*} $APK_PKGS && break || { echo "apk add failed (attempt $i) — retrying..."; sleep 2; }; \
+      apk update && apk add --no-cache build-base python3 curl wget dumb-init && break || { echo "apk add failed (attempt $i) — retrying..."; sleep 3; }; \
     done; \
     rm -rf /var/cache/apk/*
 
@@ -58,12 +57,9 @@ COPY package.json package-lock.json* ./
 # Install build dependencies, run npm ci (with unsafe-perm) and then remove build deps
 ENV NPM_CONFIG_UNSAFE_PERM=1
 RUN set -eux; \
-    APK_REPOS_MAIN="${ALPINE_REPO_MAIN}"; \
-    APK_REPOS_COMM="${ALPINE_REPO_COMMUNITY}"; \
-    APK_PKGS="build-base python3 make g++"; \
-    # Install build deps (retry to tolerate transient mirrors)
+    # Install build deps using default repositories with retry
     for i in 1 2 3; do \
-      apk add --no-cache --repository "${APK_REPOS_MAIN}" --repository "${APK_REPOS_COMM}" ${APK_PKGS} && break || { echo "apk add failed (attempt $i), retrying..."; sleep 2; }; \
+      apk update && apk add --no-cache build-base python3 make g++ && break || { echo "apk add failed (attempt $i), retrying..."; sleep 3; }; \
     done; \
     # If package-lock.json exists prefer npm ci; otherwise fall back to npm install
     if [ -f package-lock.json ]; then \
