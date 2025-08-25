@@ -10,13 +10,16 @@ FROM node:20-alpine AS base
 ARG INCLUDE_CHROME=false
 
 # Install system dependencies required for all environments (minimal by default)
-RUN set -eux; \
-    REPOS="https://dl-cdn.alpinelinux.org/alpine/v3.22/main https://dl-cdn.alpinelinux.org/alpine/v3.22/community"; \
-    APK_PKGS="build-base python3 curl wget dumb-init"; \
-    for i in 1 2 3; do \
-      apk add --no-cache --repository ${REPOS%% *} --repository ${REPOS##*} $APK_PKGS && break || { echo "apk add failed (attempt $i) — retrying..."; sleep 2; }; \
-    done; \
-    rm -rf /var/cache/apk/*
+RUN apk add --no-cache \
+    # Build tools for native modules
+    python3 \
+    make \
+    g++ \
+    # Utilities
+    curl \
+    wget \
+    dumb-init \
+    && rm -rf /var/cache/apk/*
 
 # Optionally install Chromium and related libs when INCLUDE_CHROME=true
 RUN if [ "${INCLUDE_CHROME}" = "true" ]; then \
@@ -52,14 +55,8 @@ FROM base AS dependencies
 COPY package.json package-lock.json* ./
 
 # Install all dependencies (dev + prod for flexibility)
-# Use npm ci when possible and enable unsafe-perm for containerized installs.
-# Fallback to npm install if npm ci fails (some npm versions have issues in certain environments).
-ENV NPM_CONFIG_UNSAFE_PERM=1
-RUN if npm ci --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true; then \
-      npm cache clean --force; \
-    else \
-      npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true && npm cache clean --force; \
-    fi
+RUN npm install --include=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
+    npm cache clean --force
 
 # ============================================================================
 # Builder Stage - Build the application
@@ -73,9 +70,9 @@ ENV NODE_ENV=production
 COPY --chown=whatsapp:nodejs . .
 
 # Build TypeScript application
-RUN NPM_CONFIG_UNSAFE_PERM=1 npm run build --if-present || (echo "npm run build failed; dumping npm debug log (if present)" && ls -la /root/.npm/_logs || true; false) && \
+RUN npm run build && \
     # Verify build output exists
-    if [ -f dist/index.js ]; then echo "Build artifact found: dist/index.js"; else echo "Build artifact dist/index.js not found" && exit 1; fi
+    test -f dist/index.js
 
 # ============================================================================
 # Development Stage - Hot reloading and debugging
@@ -151,13 +148,9 @@ ENV NODE_ENV=production \
 
 # Copy package files (explicit) and install production dependencies only
 COPY package.json package-lock.json* ./
-# Use npm ci in production to install exactly from package-lock.json and set unsafe-perm
-ENV NPM_CONFIG_UNSAFE_PERM=1
-RUN if npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true; then \
-      npm cache clean --force; \
-    else \
-      npm install --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --unsafe-perm=true && npm cache clean --force; \
-    fi
+# Use npm ci in production to install exactly from package-lock.json
+RUN npm ci --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund && \
+    npm cache clean --force
 
 # Copy built application from builder stage
 COPY --from=builder --chown=whatsapp:nodejs /app/dist ./dist
