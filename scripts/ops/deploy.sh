@@ -4,6 +4,44 @@
 # More forgiving error handling for debugging
 set -eo pipefail
 
+# Show usage information
+show_usage() {
+  cat << EOF
+Usage: $0 [TARGET] [OPTIONS]
+
+TARGETS:
+  dev|development    Deploy for development environment (default)
+  staging           Deploy for staging environment  
+  prod|production   Deploy for production environment
+  update            Update existing services
+  cleanup           Clean up Docker resources
+  k6                Run k6 performance tests
+  menu              Show interactive menu (default)
+
+OPTIONS:
+  --sudo            Use sudo for all Docker commands (useful for remote servers)
+  --force           Skip confirmation prompts for destructive actions
+  --yes, -y         Same as --force but with explicit confirmation logging
+  --with-chrome     Force enable Chrome sidecar for development
+  --no-chrome       Force disable Chrome sidecar
+
+ENVIRONMENT VARIABLES:
+  USE_SUDO=true               Use sudo for Docker commands
+  CHROME_SIDECAR_ENABLED      Enable/disable Chrome sidecar (true/false)
+  FORCE_CLEAN                 Skip destructive action confirmations
+  SKIP_HOST_BUILD             Skip host-side npm build, use Dockerfile builds
+  CREATE_DATA_DIRS            Create host data directories
+  PRESERVE_AUTH               Preserve auth/session data during cleanup
+  
+EXAMPLES:
+  $0 production --sudo        Deploy to production using sudo for Docker
+  $0 dev --no-chrome          Deploy development without Chrome sidecar
+  USE_SUDO=true $0 staging    Deploy staging with sudo via environment variable
+  $0 cleanup --force --sudo   Force cleanup with sudo (destructive)
+
+EOF
+}
+
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Project root is two levels up from scripts/ops
@@ -25,6 +63,11 @@ CONTAINERS_STARTED=false
 
 # Chrome configuration - corrected logic
 CHROME_SIDECAR_ENABLED="${CHROME_SIDECAR_ENABLED:-true}"
+
+# Docker sudo configuration for remote deployments
+# Set USE_SUDO=true to run Docker commands with sudo (useful for remote servers)
+USE_SUDO="${USE_SUDO:-false}"
+DOCKER_CMD=()
 
 # Colors
 RED='\033[0;31m'
@@ -174,10 +217,24 @@ COMPOSE_CMD_ARGS=()
 CHROME_SIDECAR_ENABLED="${CHROME_SIDECAR_ENABLED:-true}"
 
 detect_compose() {
+  # First set up the base Docker command with or without sudo
+  if [ "${USE_SUDO}" = "true" ]; then
+    DOCKER_CMD=(sudo docker)
+    log "Using sudo for Docker commands (USE_SUDO=true)"
+  else
+    DOCKER_CMD=(docker)
+  fi
+
+  # Check for docker-compose (standalone) first
   if command -v docker-compose >/dev/null 2>&1; then
-    COMPOSE_CMD=(docker-compose)
-  elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-    COMPOSE_CMD=(docker "compose")
+    if [ "${USE_SUDO}" = "true" ]; then
+      COMPOSE_CMD=(sudo docker-compose)
+    else
+      COMPOSE_CMD=(docker-compose)
+    fi
+  # Then check for docker compose (plugin)
+  elif command -v docker >/dev/null 2>&1 && "${DOCKER_CMD[@]}" compose version >/dev/null 2>&1; then
+    COMPOSE_CMD=("${DOCKER_CMD[@]}" "compose")
   else
     return 1
   fi
@@ -228,19 +285,25 @@ check_prerequisites() {
     error "Docker is not installed"
     exit 1
   fi
-  success "Docker found: $(docker --version | awk '{print $3}')"
-
-  # Check Docker daemon is running
-  if ! docker info >/dev/null 2>&1; then
-    error "Docker daemon is not running"
-    exit 1
-  fi
-  success "Docker daemon is running"
-
+  
+  # Initialize Docker command array before version check
   if ! detect_compose; then
     error "Neither 'docker-compose' nor 'docker compose' is available"
     exit 1
   fi
+  
+  success "Docker found: $("${DOCKER_CMD[@]}" --version | awk '{print $3}')"
+
+  # Check Docker daemon is running
+  if ! "${DOCKER_CMD[@]}" info >/dev/null 2>&1; then
+    error "Docker daemon is not running or requires sudo permissions"
+    if [ "${USE_SUDO}" != "true" ]; then
+      warning "Try setting USE_SUDO=true if running on a remote server without Docker group permissions"
+    fi
+    exit 1
+  fi
+  success "Docker daemon is running"
+
   success "Compose command detected: ${COMPOSE_CMD[*]}"
 
   # Build compose args now that we have compose available and DEPLOY_TARGET may be set
@@ -610,7 +673,7 @@ build_images() {
           warning "Compose build without --target also failed. Falling back to manual docker build of production stage and will use 'up --no-build'"
 
           # Attempt manual docker build of the production stage (Dockerfile final stage should be production)
-          if retry_command 2 10 docker build "${BUILD_ARGS[@]}" --no-cache --pull -t whatsapp-service:production "${PROJECT_DIR}"; then
+          if retry_command 2 10 "${DOCKER_CMD[@]}" build "${BUILD_ARGS[@]}" --no-cache --pull -t whatsapp-service:production "${PROJECT_DIR}"; then
             success "Manual docker build succeeded and tagged image as whatsapp-service:production"
             USE_NO_BUILD=1
           else
@@ -716,7 +779,7 @@ wait_for_services() {
       if detect_compose >/dev/null 2>&1; then
         cid=$(run_compose ps -q "$svc" 2>/dev/null || true)
       else
-        cid=$(docker ps -q --filter "name=$svc" || true)
+        cid=$("${DOCKER_CMD[@]}" ps -q --filter "name=$svc" || true)
       fi
 
       if [ -z "$cid" ]; then
@@ -728,7 +791,7 @@ wait_for_services() {
 
       # Check if container is running
       local status
-      status=$(docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null || echo "unknown")
+      status=$("${DOCKER_CMD[@]}" inspect --format '{{.State.Status}}' "$cid" 2>/dev/null || echo "unknown")
       
       if [ "$status" != "running" ]; then
         warning "Service $svc is not running (status: $status)"
@@ -744,7 +807,7 @@ wait_for_services() {
       fi
 
       local health
-      health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || echo unknown)
+      health=$("${DOCKER_CMD[@]}" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || echo unknown)
 
       if [ "$health" = "healthy" ] || [ "$health" = "running" ]; then
         success "$svc is healthy"
@@ -811,7 +874,7 @@ run_migrations() {
   local attempts=0
   local delay=2
   while [ $attempts -lt 10 ]; do
-    if docker exec "$mongo_container" mongosh --eval "db.adminCommand('ping')" >/dev/null 2>&1; then
+    if "${DOCKER_CMD[@]}" exec "$mongo_container" mongosh --eval "db.adminCommand('ping')" >/dev/null 2>&1; then
       success "MongoDB is ready"
       break
     fi
@@ -830,8 +893,8 @@ run_migrations() {
 
   if [ -f "${PROJECT_DIR}/scripts/mongo-init.js" ]; then
     log "Executing MongoDB initialization script..."
-    if docker cp "${PROJECT_DIR}/scripts/mongo-init.js" "$mongo_container":/tmp/mongo-init.js && \
-       docker exec "$mongo_container" mongosh --username "${MONGO_ROOT_USER:-admin}" --password "${MONGO_ROOT_PASSWORD:-}" --authenticationDatabase admin /tmp/mongo-init.js; then
+    if "${DOCKER_CMD[@]}" cp "${PROJECT_DIR}/scripts/mongo-init.js" "$mongo_container":/tmp/mongo-init.js && \
+       "${DOCKER_CMD[@]}" exec "$mongo_container" mongosh --username "${MONGO_ROOT_USER:-admin}" --password "${MONGO_ROOT_PASSWORD:-}" --authenticationDatabase admin /tmp/mongo-init.js; then
       success "MongoDB initialization script executed successfully"
     else
       warning "MongoDB initialization script failed - this may be expected if already initialized"
@@ -956,7 +1019,7 @@ cleanup() {
   
   # Clean up images
   log "Removing unused images..."
-  docker image prune -f || true
+  "${DOCKER_CMD[@]}" image prune -f || true
   
   if [ "${FORCE_CLEANUP:-false}" = "true" ]; then
     # When running destructive pruning in staging/production require explicit confirmation
@@ -964,8 +1027,8 @@ cleanup() {
       warning "Skipping destructive Docker prune due to missing confirmation"
     else
       warning "Removing unused volumes (data will be lost!)"
-      docker volume prune -f || true
-      docker system prune -f || true
+      "${DOCKER_CMD[@]}" volume prune -f || true
+      "${DOCKER_CMD[@]}" system prune -f || true
     fi
   fi
   
@@ -1052,6 +1115,10 @@ main() {
   YES_ALIAS="${YES_ALIAS:-false}"
   for arg in "$@"; do
     case "$arg" in
+      --help|-h)
+        show_usage
+        exit 0
+        ;;
       --force)
         FORCE_CLEAN=true
         ;;
@@ -1065,10 +1132,14 @@ main() {
       --no-chrome)
         CHROME_SIDECAR_ENABLED=false
         ;;
+      --sudo)
+        USE_SUDO=true
+        ;;
     esac
   done
   export FORCE_CLEAN
   export YES_ALIAS
+  export USE_SUDO
   # Export chrome sidecar choice so build_compose_args picks it up
   export CHROME_SIDECAR_ENABLED
 
@@ -1100,6 +1171,10 @@ main() {
   cd "$PROJECT_DIR" || { echo "Failed to change to project directory"; exit 1; }
   
   case "${TARGET}" in
+    "help"|"--help"|"-h")
+      show_usage
+      exit 0
+      ;;
     "k6")
       # k6 performance testing
       shift || true
