@@ -91,8 +91,19 @@ export class MessageSender {
     try {
       const sent = await client.sendMessage(to, finalText);
 
+      // Log the sent object structure for debugging
+      this.logger.debug('Sent message object:', { 
+        correlationId: options.correlationId,
+        sentKeys: Object.keys(sent || {}),
+        sentId: sent?.id,
+        sentIdType: typeof sent?.id
+      });
+
+      // Extract message ID safely with fallback
+      const messageId = sent?.id?.id || sent?.id || `temp_${Date.now()}`;
+
       await updateMessageById(String(((savedPending as unknown) as { _id?: unknown })._id), {
-        $set: { messageId: sent.id.id, status: MessageStatus.SENT, ack: 1, retryCount: 0 }
+        $set: { messageId, status: MessageStatus.SENT, ack: 1, retryCount: 0 }
       }).exec();
 
       this.emit('message:sent', {
@@ -100,7 +111,7 @@ export class MessageSender {
         timestamp: now,
         sessionId,
         correlationId: options.correlationId,
-        data: { messageId: sent.id.id, to, text: finalText, status: MessageStatus.SENT, ack: 1 }
+        data: { messageId, to, text: finalText, status: MessageStatus.SENT, ack: 1 }
       });
 
       this.logger.info(`Message sent (dbId=${pendingDbId} waId=${sent.id.id}) to ${to} via session ${sessionId}`);
