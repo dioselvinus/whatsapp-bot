@@ -1,0 +1,7 @@
+node_modules
+/wa-session/*
+!/wa-session/
+/uploads/*
+!/uploads/
+.wwebjs_cache
+package-lock.json
