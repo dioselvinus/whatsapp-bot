@@ -91,10 +91,9 @@ export class ClientManager {
         store: this.mongoStore,
         clientId: sessionId,
         dataPath: remoteAuthDataPath || authDir,
-        // If the authDir is not writable, disable periodic backup to disk to
-        // avoid 'EROFS: read-only file system' errors coming from the
-        // library attempting to write a zip file into the container's cwd.
-        backupSyncIntervalMs: authDirWritable ? 300000 : -1
+        // If the authDir is not writable, use minimum allowed interval (60000ms)
+        // instead of -1 to avoid RemoteAuth validation error
+        backupSyncIntervalMs: authDirWritable ? 300000 : 60000
       }) :
       new LocalAuth({
         clientId: sessionId,
