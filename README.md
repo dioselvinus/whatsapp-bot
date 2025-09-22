@@ -74,13 +74,79 @@ To stop services:
 
 ### 3. Local Development (Without Docker)
 
+#### Automated Setup (Recommended)
+
+For the fastest setup, use the automated setup script:
+
 ```bash
-# Install dependencies
-npm install
+# Clone the repository
+git clone https://github.com/dioselvinus/whatsapp-bot.git
+cd whatsapp-bot
+
+# Run the automated setup script
+./scripts/setup-local-dev.sh
+
+# Or using npm
+npm run setup:local
+```
+
+The setup script will:
+- Check system requirements (Node.js, npm)
+- Install dependencies (with Puppeteer optimizations)
+- Create and configure `.env` file for local development
+- Check MongoDB and Chrome availability
+- Build the application
+- Provide next steps and troubleshooting tips
+
+#### Manual Setup
+
+For detailed local development setup instructions, see the [Local Development Guide](docs/LOCAL_DEVELOPMENT_GUIDE.md).
+
+##### Quick Setup
+
+```bash
+# Install dependencies (skip Puppeteer Chrome initially)
+PUPPETEER_SKIP_DOWNLOAD=true npm install
+
+# Copy and configure environment file
+cp .env.example .env
+# Edit .env with your local configuration (see Local Development Guide)
+
+# Build the application
+npm run build
 
 # Run the development server
 npm run dev
 ```
+
+#### Prerequisites for Local Development
+
+- **Node.js**: Version 18.0.0 or higher
+- **MongoDB**: Local installation, Docker container, or MongoDB Atlas
+- **Chrome/Chromium**: For Puppeteer WhatsApp Web integration
+
+#### Essential Environment Configuration
+
+Key environment variables to configure in your `.env` file:
+
+```bash
+NODE_ENV=development
+PORT=3000
+MONGODB_URI=mongodb://localhost:27017/whatsapp_service  # Adjust for your setup
+API_KEY=your-local-api-key
+API_AUTH_ENABLED=false  # For development convenience
+PUPPETEER_HEADLESS=false  # To see browser during development
+LOG_LEVEL=debug
+```
+
+#### Troubleshooting Common Issues
+
+- **MongoDB Connection**: Ensure MongoDB is running and connection string is correct
+- **Puppeteer/Chrome**: Install system Chrome or use `npm install puppeteer`
+- **Port Issues**: Change PORT in .env if 3000 is already in use
+- **Build Errors**: Run `npm run clean && npm run build`
+
+For comprehensive setup instructions, troubleshooting, and environment-specific notes, see the [Local Development Guide](docs/LOCAL_DEVELOPMENT_GUIDE.md).
 
 ## 🧪 Running Tests
 

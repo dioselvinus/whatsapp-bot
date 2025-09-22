@@ -29,7 +29,8 @@
     "bump:major": "./scripts/ops/bump-version.sh major",
     "docs:validate-openapi": "npx @redocly/openapi-cli validate docs/openapi.yaml",
     "docs:lint-md": "npx markdownlint-cli README.md \"docs/**/*.md\"",
-    "docs:checks": "npm run docs:validate-openapi && npm run docs:lint-md"
+    "docs:checks": "npm run docs:validate-openapi && npm run docs:lint-md",
+    "setup:local": "./scripts/setup-local-dev.sh"
   },
   "keywords": [
     "whatsapp",
